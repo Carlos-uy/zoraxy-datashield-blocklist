@@ -110,7 +110,7 @@ When a blocked IP connects, Zoraxy routes the request through this plugin's capt
 
 | File | Purpose |
 |------|---------|
-| `config.json` | Settings, allowlist, manual blocklist, trusted proxies |
+| `config.json` (mode 600, may hold the ntfy token) | Settings, allowlist, manual blocklist, trusted proxies |
 | `cache/` | Last good copy of every downloaded list |
 | `stats.json` | Blocked total, last 100 blocks and top IPs (written at most once a minute, only when something was blocked) |
 | `block.html` | Optional custom block page (you create it) |
@@ -143,6 +143,8 @@ Example `config.json` (a legacy `blocklist_url` field from older versions is mig
 - Allowlist, trusted proxies / real client IP resolution
 - Manual blocklist is now persistent
 - Recent blocks (last 100) and top blocked IPs in the UI; counter, recent blocks and ranking survive restarts
+- Allowlist accepts DDNS host names (for example `home.example.duckdns.org`): they are resolved every 5 minutes, so a changing home IP stays allowed; if DNS fails the last good addresses stay in force
+- Stale-list alerts, two independent channels switched on/off in the UI: a warning banner plus a Zoraxy log line, and notifications to a [ntfy](https://docs.ntfy.sh/publish/) topic (optional Bearer token; "Send test" button). A list is stale after 24 h (or 3 refresh intervals) without a successful update, or if it never loaded
 - "Check an IP" tool in the UI: shows whether an address is private, allowlisted, in the manual list or in which list
 - Block page placeholders `{{IP}}`, `{{HOST}}` and `{{TIME}}` (HTML-escaped; the preview shows sample values)
 - State-changing API calls are POST-only (`/ui/api/add-ip`, `remove-ip`, `allow-add`, `allow-remove`, `settings`, `refresh`); `/ui/api/set-url` is replaced by `/ui/api/settings`

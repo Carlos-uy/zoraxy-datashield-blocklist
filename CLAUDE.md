@@ -26,6 +26,8 @@ To install into Zoraxy, place the compiled binary in Zoraxy's `plugins/datashiel
 
 ```
 main.go                   # Plugin spec, wiring, HTTP handlers (sniff, block page, UI API)
+allowhosts.go             # Allowlist host names (DDNS): validation, periodic resolution, last-good fallback
+alerts.go                 # Stale-list detection, banner/log + ntfy channels, ntfy test handler
 engine.go                 # engine: state, refresh/download, cache, client IP resolution, decision, stats
 ipset.go                  # ipSet (exact addrs + per-prefix-length maps), entry/list parsing, isPrivate
 config.go                 # config.json model, normalization/migration, atomic file writes, URL helpers
@@ -44,11 +46,12 @@ mod/zoraxy_plugin/        # Zoraxy plugin library (copied verbatim from Zoraxy s
    - `/ui/` — embedded UI plus JSON API (all state-changing endpoints are POST-only):
      - `GET /ui/api/status` — sources (count/updated/error), settings, manual/allow/trusted lists, counters, recent blocks, top IPs
      - `POST /ui/api/refresh` — forced full re-download (ignores ETags)
-     - `POST /ui/api/settings` — JSON body `{blocklist_urls, refresh_minutes, min_valid_entries, trusted_proxies, block_page_file}`; empty `blocklist_urls` resets to the default list
+     - `POST /ui/api/settings` — JSON body `{blocklist_urls, refresh_minutes, min_valid_entries, trusted_proxies, block_page_file}` plus optional `alert_banner`, `alert_ntfy`, `ntfy_url`, `ntfy_token` (omitted = unchanged, `ntfy_token:""` clears); empty `blocklist_urls` resets to the default list
      - `POST /ui/api/add-ip?ip=` / `remove-ip?ip=` — manual blocklist (IP or CIDR)
+     - `POST /ui/api/ntfy-test` — sends a test message with the saved ntfy settings
      - `GET /ui/api/check-ip?ip=` — read-only: private / allowlisted / manual / which lists, and whether it would be blocked
      - `GET /ui/api/block-page` — sandboxed preview of the page in use; `?default=1` downloads the built-in template
-     - `POST /ui/api/allow-add?ip=` / `allow-remove?ip=` — allowlist (IP or CIDR)
+     - `POST /ui/api/allow-add?ip=` / `allow-remove?ip=` — allowlist (IP, CIDR or host name)
 
 ### Key design choices
 
@@ -59,6 +62,8 @@ mod/zoraxy_plugin/        # Zoraxy plugin library (copied verbatim from Zoraxy s
 - **Private/loopback/link-local/CGNAT** addresses are never blocked; the allowlist wins over every list.
 - **Block page**: resolved as env `DATASHIELD_BLOCK_PAGE` → `block_page_file` → `block.html` → built-in. Only `.html`/`.htm`, max 1 MiB; cached in memory and re-checked at most every 5 s (`invalidate()` after settings changes). A configured/existing-but-unusable file falls back to the built-in page and is reported in `status.block_page.error`. Zoraxy runs plugins with the plugin folder as cwd and inherits its own environment (verified in Zoraxy `lifecycle.go`).
 - Persisted files next to the binary: `config.json` (legacy single `blocklist_url` is migrated), `cache/`, `stats.json` (total + last 100 block events + top 500 IPs; saved at most once a minute when dirty and on shutdown).
+- **Allowlist host names**: entries that are not IP/CIDR but valid DNS names are resolved by `allowResolveLoop` (startup, on change, every 5 min) into `allowDyn`; `isAllowed` checks static + dynamic sets. A failed lookup keeps the previous addresses. Blocklists and trusted proxies never accept names.
+- **Alerts**: `alertLoop` (every 10 min) compares `staleSources` with the already announced set and notifies on transitions only. `alert_banner` (default on) controls the UI banner + log line; `alert_ntfy` the ntfy POST (headers `Title`, `Priority`, optional `Authorization: Bearer`). The token is never returned by the API (`ntfy_token_set` only) and `config.json` is written with mode 0600.
 - **Block page placeholders**: `{{IP}}`, `{{HOST}}`, `{{TIME}}` are replaced (HTML-escaped) in `blockHandler` by `renderBlockPage`. The IP comes from forwarding headers via `forwardedIP` (the ingress peer is Zoraxy itself), `-` if none. The template download is served raw.
 
 ### Zoraxy plugin library

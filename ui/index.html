@@ -157,6 +157,11 @@
     .btn-secondary:hover:not(:disabled) { background: var(--divider_color) !important; }
     table { width: 100%; border-collapse: collapse; font-size: .85rem; }
     th { text-align: left; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text_color_secondary); padding: .3rem .5rem .3rem 0; }
+    .alert-banner { background: #fed7d7; color: #742a2a; border: 1px solid #fc8181; border-radius: 8px; padding: .75rem 1rem; margin-bottom: 1rem; font-size: .88rem; }
+    body.darkTheme .alert-banner { background: #3a1a1a; color: #fed7d7; border-color: #7b2d2d; }
+    .alert-banner ul { margin: .35rem 0 0 1.1rem; padding: 0; }
+    .check-row { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; font-size: .9rem; }
+    .host-ips { font-size: .75rem; color: var(--text_color_secondary); margin-left: .5rem; }
     .scroll-box { max-height: 29rem; overflow-y: auto; }
     .scroll-box th { position: sticky; top: 0; background: var(--theme_bg_primary); z-index: 1; }
     td { padding: .35rem .5rem .35rem 0; border-top: 1px solid var(--divider_color); vertical-align: top; word-break: break-all; }
@@ -204,6 +209,7 @@
   </div>
 
   <button id="refresh-btn" data-act="refresh">Refresh Lists Now</button>
+  <div id="alert-banner" class="alert-banner" style="display:none"></div>
   <div id="msg"></div>
 
   <div class="test-section">
@@ -260,6 +266,23 @@
   </div>
 
   <div class="test-section">
+    <h2>Alerts</h2>
+    <div class="hint">A list counts as out of date when it has not updated successfully for 24 hours (or three refresh intervals, if longer), or when it never loaded. Each channel is independent.</div>
+    <label class="check-row"><input type="checkbox" id="alert-banner-on" data-alert="1" /> Warning banner in this page and a line in the Zoraxy log</label>
+    <label class="check-row"><input type="checkbox" id="alert-ntfy-on" data-alert="1" /> Send a notification to ntfy</label>
+    <label class="field-label" for="ntfy-url">ntfy topic URL</label>
+    <input type="text" id="ntfy-url" spellcheck="false" placeholder="https://ntfy.example.com/my-topic" data-alert="1" />
+    <label class="field-label" for="ntfy-token">ntfy access token (optional, sent as Bearer token)</label>
+    <input type="password" id="ntfy-token" autocomplete="off" placeholder="" data-alert="1" />
+    <div id="ntfy-token-state" class="hint"></div>
+    <div class="row">
+      <button data-act="save-settings">Save</button>
+      <button type="button" class="btn-secondary" data-act="ntfy-test">Send test (uses saved settings)</button>
+      <button type="button" class="btn-secondary" data-act="ntfy-clear-token">Remove saved token</button>
+    </div>
+  </div>
+
+  <div class="test-section">
     <h2>Check an IP</h2>
     <div class="row">
       <input type="text" id="check-input" spellcheck="false" placeholder="203.0.113.10" />
@@ -271,8 +294,9 @@
   <div class="two-col">
     <div class="test-section">
       <h2>Allowlist (never blocked)</h2>
+      <div class="hint">Host names (for example your DDNS) are resolved every 5 minutes, so a changing home IP stays allowed.</div>
       <div class="add-row">
-        <input type="text" id="allow-input" placeholder="1.2.3.4 or 203.0.113.0/24" />
+        <input type="text" id="allow-input" placeholder="IP, CIDR or DDNS host name" />
         <button data-act="allow-add">Add</button>
       </div>
       <ul class="ip-list" id="allow-list"><li><span class="empty-note">No allowlisted IPs.</span></li></ul>
@@ -332,14 +356,14 @@
       });
     }
 
-    function renderList(id, items, empty, act) {
+    function renderList(id, items, empty, act, extra) {
       const list = $(id);
       if (!items || items.length === 0) {
         list.innerHTML = '<li><span class="empty-note">' + esc(empty) + '</span></li>';
         return;
       }
       list.innerHTML = items.map(ip =>
-        '<li><span>' + esc(ip) + '</span><button class="btn-remove" data-act="' + act + '" data-ip="' + esc(ip) + '">Remove</button></li>'
+        '<li><span>' + esc(ip) + (extra && extra[ip] ? '<span class="host-ips">' + esc(extra[ip]) + '</span>' : '') + '</span><button class="btn-remove" data-act="' + act + '" data-ip="' + esc(ip) + '">Remove</button></li>'
       ).join('');
     }
 
@@ -352,7 +376,10 @@
       return iso && !iso.startsWith('0001-') ? new Date(iso).toLocaleString() : 'Never';
     }
 
+    let lastStatus = null;
+
     function render(d) {
+      lastStatus = d;
       $('status-val').innerHTML = d.loaded
         ? '<span class="badge badge-ok">Active</span>'
         : '<span class="badge badge-err">Not loaded</span>';
@@ -375,7 +402,27 @@
       });
       $('sources-body').innerHTML = rows.join('') || '<tr><td colspan="4" class="empty-note">No lists configured.</td></tr>';
 
-      renderList('allow-list', d.allowlist, 'No allowlisted IPs.', 'allow-remove');
+      const hostInfo = {};
+      (d.allow_hosts || []).forEach(h => {
+        hostInfo[h.host] = h.error
+          ? (h.ips.length ? h.ips.join(', ') + ' — lookup failing: ' : 'lookup failing: ') + h.error
+          : (h.ips.length ? '→ ' + h.ips.join(', ') : 'resolving…');
+      });
+      renderList('allow-list', d.allowlist, 'No allowlisted IPs.', 'allow-remove', hostInfo);
+
+      const banner = $('alert-banner');
+      if (d.alert_banner && d.alerts && d.alerts.length) {
+        banner.innerHTML = '<strong>Block lists out of date — protection may be stale:</strong><ul>' + d.alerts.map(a => '<li>' + esc(a) + '</li>').join('') + '</ul>';
+        banner.style.display = 'block';
+      } else {
+        banner.style.display = 'none';
+      }
+      [['alert-banner-on', d.alert_banner], ['alert-ntfy-on', d.alert_ntfy]].forEach(([id, v]) => {
+        const el = $(id);
+        if (document.activeElement !== el && !el.dataset.dirty) el.checked = !!v;
+      });
+      setIfIdle('ntfy-url', d.ntfy_url || '');
+      $('ntfy-token-state').textContent = d.ntfy_token_set ? 'A token is saved. Leave the field empty to keep it.' : 'No token saved.';
       renderList('ip-list', d.manual_ips, 'No manual IPs added.', 'manual-remove');
 
       const recent = (d.recent_blocks || []).map(b =>
@@ -416,17 +463,38 @@
       return $(id).value.split('\n').map(s => s.trim()).filter(Boolean);
     }
 
+    // Settings exactly as last loaded from the server (used when only one field must change).
+    function savedSettingsBody() {
+      const d = lastStatus || {};
+      return {
+        blocklist_urls: (d.sources || []).map(x => x.url),
+        refresh_minutes: d.refresh_minutes || 0,
+        min_valid_entries: d.min_valid_entries || 0,
+        trusted_proxies: d.trusted_proxies || [],
+        block_page_file: d.block_page_file || '',
+        alert_banner: !!d.alert_banner,
+        alert_ntfy: !!d.alert_ntfy,
+        ntfy_url: d.ntfy_url || ''
+      };
+    }
+
     function saveSettings(urls) {
       const body = {
         blocklist_urls: urls,
         refresh_minutes: parseInt($('refresh-input').value, 10) || 0,
         min_valid_entries: parseInt($('min-input').value, 10) || 0,
         trusted_proxies: lines('proxies-input'),
-        block_page_file: $('block-page-input').value.trim()
+        block_page_file: $('block-page-input').value.trim(),
+        alert_banner: $('alert-banner-on').checked,
+        alert_ntfy: $('alert-ntfy-on').checked,
+        ntfy_url: $('ntfy-url').value.trim()
       };
+      const tok = $('ntfy-token').value.trim();
+      if (tok) body.ntfy_token = tok;
       return api('api/settings', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         .then(() => {
-          ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input'].forEach(id => delete $(id).dataset.dirty);
+          ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input', 'alert-banner-on', 'alert-ntfy-on', 'ntfy-url'].forEach(id => delete $(id).dataset.dirty);
+          $('ntfy-token').value = '';
           flash('Settings saved. Downloading lists…');
           setTimeout(() => { load(); flash(''); }, 6000);
           load();
@@ -474,6 +542,15 @@
             (parts.length ? ' - ' + parts.join('; ') : ' - not in any list');
         } catch (err) { out.textContent = 'Check failed: ' + err.message; }
       },
+      'ntfy-test': () => {
+        flash('Sending test notification…');
+        api('api/ntfy-test').then(() => flash('Test notification sent.', 5000)).catch(e => flash('ntfy test failed: ' + e.message, 8000));
+      },
+      'ntfy-clear-token': () => {
+        api('api/settings', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign(savedSettingsBody(), { ntfy_token: '' })) })
+          .then(() => { flash('Token removed.', 4000); load(); })
+          .catch(e => flash('Error: ' + e.message, 6000));
+      },
       'bp-preview': () => {
         $('bp-panel').style.display = 'block'; $('bp-tpl').style.display = 'none';
         const f = $('bp-frame'); f.style.display = 'block'; f.src = 'api/block-page?t=' + Date.now();
@@ -500,8 +577,10 @@
       const el = e.target.closest('[data-act]');
       if (el && actions[el.dataset.act]) actions[el.dataset.act](el.dataset.ip);
     });
-    ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input'].forEach(id =>
+    ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input', 'ntfy-url'].forEach(id =>
       $(id).addEventListener('input', e => { e.target.dataset.dirty = '1'; }));
+    ['alert-banner-on', 'alert-ntfy-on'].forEach(id =>
+      $(id).addEventListener('change', e => { e.target.dataset.dirty = '1'; }));
     [['ip-input', 'manual-add'], ['allow-input', 'allow-add'], ['check-input', 'check-ip']].forEach(([id, act]) =>
       $(id).addEventListener('keydown', e => { if (e.key === 'Enter') actions[act](); }));
 

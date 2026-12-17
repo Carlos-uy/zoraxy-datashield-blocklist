@@ -78,6 +78,16 @@ type engine struct {
 
 	page *blockPage
 
+	started    time.Time
+	alertMu    sync.Mutex
+	alerted    map[string]string     // stale sources already announced
+	allowDyn   atomic.Pointer[ipSet] // addresses the allowlist host names currently resolve to
+	allowHosts atomic.Pointer[[]string]
+	dnsMu      sync.Mutex
+	dns        map[string]*hostState
+	resolveNow chan struct{}
+	lookup     func(ctx context.Context, host string) ([]netip.Addr, error)
+
 	blocked    atomic.Int64
 	statsDirty atomic.Bool
 	statsMu    sync.Mutex
@@ -91,6 +101,11 @@ func newEngine(dir string) *engine {
 		client:     &http.Client{Timeout: 60 * time.Second},
 		reschedule: make(chan struct{}, 1),
 		top:        map[netip.Addr]int64{},
+		started:    time.Now(),
+		alerted:    map[string]string{},
+		dns:        map[string]*hostState{},
+		resolveNow: make(chan struct{}, 1),
+		lookup:     defaultLookup,
 	}
 	e.page = newBlockPage(e)
 	empty := []*source{}
@@ -145,6 +160,7 @@ func (e *engine) load() {
 func (e *engine) apply(c config) (newSources bool) {
 	e.manual.Store(setFromEntries(c.ManualBlocklist))
 	e.allow.Store(setFromEntries(c.Allowlist))
+	e.syncAllowHosts(c.Allowlist)
 	e.trusted.Store(setFromEntries(c.TrustedProxies))
 
 	old := map[string]*source{}
@@ -415,7 +431,7 @@ func forwardedIP(h http.Header, trusted *ipSet) (netip.Addr, bool) {
 // evaluate decides whether a request must be blocked. reason is "manual" or "list" when blocked.
 func (e *engine) evaluate(remoteAddr string, h http.Header) (ip netip.Addr, reason string, blocked bool) {
 	ip, ok := e.clientIP(remoteAddr, h)
-	if !ok || isPrivate(ip) || e.allow.Load().contains(ip) {
+	if !ok || isPrivate(ip) || e.isAllowed(ip) {
 		return ip, "", false
 	}
 	if e.manual.Load().contains(ip) {

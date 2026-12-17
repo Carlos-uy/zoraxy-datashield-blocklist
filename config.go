@@ -39,14 +39,25 @@ type config struct {
 	TrustedProxies  []string `json:"trusted_proxies"`
 	Allowlist       []string `json:"allowlist"`
 	ManualBlocklist []string `json:"manual_blocklist"`
-	BlockPageFile   string   `json:"block_page_file"` // custom 403 page (.html), relative to the plugin folder or absolute
+	BlockPageFile   string   `json:"block_page_file"`        // custom 403 page (.html), relative to the plugin folder or absolute
+	AlertBanner     *bool    `json:"alert_banner,omitempty"` // stale-list banner + log line (default on)
+	AlertNtfy       bool     `json:"alert_ntfy"`             // stale-list notifications to ntfy
+	NtfyURL         string   `json:"ntfy_url"`               // full topic URL, e.g. https://ntfy.example.com/topic
+	NtfyToken       string   `json:"ntfy_token,omitempty"`   // optional access token (never shown in the UI)
 }
+
+// bannerOn reports whether the banner/log alert channel is enabled (it is by default).
+func (c config) bannerOn() bool { return c.AlertBanner == nil || *c.AlertBanner }
 
 func (c config) clone() config {
 	c.BlocklistURLs = slices.Clone(c.BlocklistURLs)
 	c.TrustedProxies = slices.Clone(c.TrustedProxies)
 	c.Allowlist = slices.Clone(c.Allowlist)
 	c.ManualBlocklist = slices.Clone(c.ManualBlocklist)
+	if c.AlertBanner != nil {
+		v := *c.AlertBanner
+		c.AlertBanner = &v
+	}
 	return c
 }
 
@@ -85,8 +96,16 @@ func (c *config) normalize() {
 	}
 
 	c.TrustedProxies = cleanEntries(c.TrustedProxies)
-	c.Allowlist = cleanEntries(c.Allowlist)
+	c.Allowlist = cleanAllow(c.Allowlist)
 	c.ManualBlocklist = cleanEntries(c.ManualBlocklist)
+	c.NtfyURL = strings.TrimSpace(c.NtfyURL)
+	c.NtfyToken = strings.TrimSpace(c.NtfyToken)
+	if c.NtfyURL != "" && validateURL(c.NtfyURL) != nil {
+		c.NtfyURL = ""
+	}
+	if c.NtfyURL == "" {
+		c.AlertNtfy = false
+	}
 	c.BlockPageFile = strings.TrimSpace(c.BlockPageFile)
 	if c.BlockPageFile != "" && validBlockPageName(c.BlockPageFile) != nil {
 		c.BlockPageFile = ""
@@ -151,7 +170,7 @@ func saveConfigFile(path string, c config) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, data, 0o644)
+	return writeFileAtomic(path, data, 0o600) // may hold the ntfy token
 }
 
 // writeFileAtomic writes to a temporary file and renames it, so a crash never leaves a truncated file.

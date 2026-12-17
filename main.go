@@ -34,8 +34,8 @@ var pluginSpec = plugin.IntroSpect{
 	URL:                   "https://github.com/Carlos-uy/zoraxy-datashield-blocklist",
 	Type:                  plugin.PluginType_Router,
 	VersionMajor:          1,
-	VersionMinor:          7,
-	VersionPatch:          1,
+	VersionMinor:          8,
+	VersionPatch:          0,
 	DynamicCaptureSniff:   "/sniff",
 	DynamicCaptureIngress: "/block",
 	UIPath:                "/ui",
@@ -59,6 +59,8 @@ func main() {
 	}()
 	go e.refreshLoop(ctx)
 	go e.statsLoop(ctx)
+	go e.allowResolveLoop(ctx)
+	go e.alertLoop(ctx)
 
 	// Persist the blocked counter when Zoraxy stops the plugin with a signal.
 	sigs := make(chan os.Signal, 1)
@@ -83,13 +85,14 @@ func main() {
 	}, mux)
 	uiRouter.HandleFunc("/api/status", e.statusHandler, mux)
 	uiRouter.HandleFunc("/api/refresh", e.refreshHandler, mux)
+	uiRouter.HandleFunc("/api/ntfy-test", e.ntfyTestHandler, mux)
 	uiRouter.HandleFunc("/api/check-ip", e.checkIPHandler, mux)
 	uiRouter.HandleFunc("/api/block-page", e.blockPageHandler, mux)
 	uiRouter.HandleFunc("/api/settings", e.settingsHandler, mux)
-	uiRouter.HandleFunc("/api/add-ip", e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, true), mux)
-	uiRouter.HandleFunc("/api/remove-ip", e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, false), mux)
-	uiRouter.HandleFunc("/api/allow-add", e.listHandler(func(c *config) *[]string { return &c.Allowlist }, true), mux)
-	uiRouter.HandleFunc("/api/allow-remove", e.listHandler(func(c *config) *[]string { return &c.Allowlist }, false), mux)
+	uiRouter.HandleFunc("/api/add-ip", e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, true, false), mux)
+	uiRouter.HandleFunc("/api/remove-ip", e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, false, false), mux)
+	uiRouter.HandleFunc("/api/allow-add", e.listHandler(func(c *config) *[]string { return &c.Allowlist }, true, true), mux)
+	uiRouter.HandleFunc("/api/allow-remove", e.listHandler(func(c *config) *[]string { return &c.Allowlist }, false, true), mux)
 	uiRouter.AttachHandlerToMux(mux)
 
 	addr := fmt.Sprintf("127.0.0.1:%d", configSpec.Port)
@@ -129,10 +132,16 @@ type statusResponse struct {
 	MinValidEntries int            `json:"min_valid_entries"`
 	ManualIPs       []string       `json:"manual_ips"`
 	Allowlist       []string       `json:"allowlist"`
+	AllowHosts      []hostStatus   `json:"allow_hosts"`
 	TrustedProxies  []string       `json:"trusted_proxies"`
 	BlockPageFile   string         `json:"block_page_file"`
 	BlockPage       blockPageInfo  `json:"block_page"`
 	BlockPageEnv    string         `json:"block_page_env,omitempty"` // value of the env override, if set
+	Alerts          []string       `json:"alerts"`                   // stale lists right now (sorted)
+	AlertBanner     bool           `json:"alert_banner"`
+	AlertNtfy       bool           `json:"alert_ntfy"`
+	NtfyURL         string         `json:"ntfy_url"`
+	NtfyTokenSet    bool           `json:"ntfy_token_set"`
 	RecentBlocks    []blockEvent   `json:"recent_blocks"`
 	TopIPs          []topIP        `json:"top_ips"`
 }
@@ -162,6 +171,12 @@ func (e *engine) statusHandler(w http.ResponseWriter, r *http.Request) {
 		MinValidEntries: cfg.MinValidEntries,
 		ManualIPs:       cfg.ManualBlocklist,
 		Allowlist:       cfg.Allowlist,
+		AllowHosts:      e.allowHostStatus(),
+		AlertBanner:     cfg.bannerOn(),
+		AlertNtfy:       cfg.AlertNtfy,
+		NtfyURL:         cfg.NtfyURL,
+		NtfyTokenSet:    cfg.NtfyToken != "",
+		Alerts:          []string{},
 		TrustedProxies:  cfg.TrustedProxies,
 		BlockPageFile:   cfg.BlockPageFile,
 		BlockPage:       e.page.status(),
@@ -170,6 +185,10 @@ func (e *engine) statusHandler(w http.ResponseWriter, r *http.Request) {
 		TopIPs:          e.topIPs(10),
 		Sources:         []sourceStatus{},
 	}
+	for _, msg := range e.staleSources(time.Now()) {
+		resp.Alerts = append(resp.Alerts, msg)
+	}
+	sort.Strings(resp.Alerts)
 	if len(cfg.BlocklistURLs) > 0 {
 		resp.BlocklistURL = cfg.BlocklistURLs[0]
 	}
@@ -220,7 +239,7 @@ func (e *engine) checkIPHandler(w http.ResponseWriter, r *http.Request) {
 	ip = ip.Unmap()
 	resp.Valid, resp.IP = true, ip.String()
 	resp.Private = isPrivate(ip)
-	resp.Allowlisted = e.allow.Load().contains(ip)
+	resp.Allowlisted = e.isAllowed(ip)
 	resp.Manual = e.manual.Load().contains(ip)
 	for _, s := range *e.sources.Load() {
 		if s.set.Load().contains(ip) {
@@ -248,6 +267,11 @@ type settingsRequest struct {
 	MinValidEntries int      `json:"min_valid_entries"`
 	TrustedProxies  []string `json:"trusted_proxies"`
 	BlockPageFile   string   `json:"block_page_file"`
+	// Alert settings: nil means "leave unchanged". NtfyToken "" clears the stored token.
+	AlertBanner *bool   `json:"alert_banner"`
+	AlertNtfy   *bool   `json:"alert_ntfy"`
+	NtfyURL     *string `json:"ntfy_url"`
+	NtfyToken   *string `json:"ntfy_token"`
 }
 
 // settingsHandler replaces the sources, refresh interval, minimum list size and trusted proxies.
@@ -304,7 +328,41 @@ func (e *engine) settingsHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		if req.NtfyURL != nil {
+			u := strings.TrimSpace(*req.NtfyURL)
+			if u != "" {
+				if err := validateURL(u); err != nil {
+					http.Error(w, "Bad Request: ntfy_url: "+err.Error(), http.StatusBadRequest)
+					return
+				}
+			}
+			req.NtfyURL = &u
+		}
+		if req.AlertNtfy != nil && *req.AlertNtfy {
+			cur := e.config().NtfyURL
+			if req.NtfyURL != nil {
+				cur = *req.NtfyURL
+			}
+			if cur == "" {
+				http.Error(w, "Bad Request: enter a ntfy URL to enable ntfy alerts", http.StatusBadRequest)
+				return
+			}
+		}
+
 		newSources, err := e.update(func(c *config) error {
+			if req.AlertBanner != nil {
+				v := *req.AlertBanner
+				c.AlertBanner = &v
+			}
+			if req.NtfyURL != nil {
+				c.NtfyURL = *req.NtfyURL
+			}
+			if req.NtfyToken != nil {
+				c.NtfyToken = *req.NtfyToken
+			}
+			if req.AlertNtfy != nil {
+				c.AlertNtfy = *req.AlertNtfy
+			}
 			c.BlocklistURLs = urls // normalize() restores the default when empty
 			c.RefreshMinutes = req.RefreshMinutes
 			c.MinValidEntries = req.MinValidEntries
@@ -331,21 +389,29 @@ func (e *engine) settingsHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // listHandler adds or removes one IP/CIDR (query parameter "ip") in a user-managed list.
-func (e *engine) listHandler(field func(*config) *[]string, add bool) http.HandlerFunc {
+func (e *engine) listHandler(field func(*config) *[]string, add, hosts bool) http.HandlerFunc {
 	return requirePost(func(w http.ResponseWriter, r *http.Request) {
 		raw := strings.TrimSpace(r.URL.Query().Get("ip"))
 		if raw == "" {
 			http.Error(w, "Bad Request: missing ip parameter", http.StatusBadRequest)
 			return
 		}
-		p, err := parseEntry(raw)
-		if err != nil {
-			http.Error(w, "Bad Request: must be a valid IP address or CIDR ("+err.Error()+")", http.StatusBadRequest)
+		var entry string
+		p, perr := parseEntry(raw)
+		if perr == nil {
+			entry = canonical(p)
+		} else if h, ok := normalizeHostname(raw); ok && hosts {
+			entry = h
+		} else {
+			what := "IP address or CIDR"
+			if hosts {
+				what = "IP address, CIDR or host name"
+			}
+			http.Error(w, "Bad Request: must be a valid "+what+" ("+perr.Error()+")", http.StatusBadRequest)
 			return
 		}
-		entry := canonical(p)
 
-		_, err = e.update(func(c *config) error {
+		_, err := e.update(func(c *config) error {
 			list := field(c)
 			if add {
 				if len(*list) >= maxListEntries {

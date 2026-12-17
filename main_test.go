@@ -49,8 +49,8 @@ func TestSniffHandler(t *testing.T) {
 
 func TestListHandlersPersistAndRequirePost(t *testing.T) {
 	e := newTestEngine(t)
-	add := e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, true)
-	remove := e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, false)
+	add := e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, true, false)
+	remove := e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, false, false)
 
 	do := func(h http.HandlerFunc, method, query string) int {
 		rec := httptest.NewRecorder()
