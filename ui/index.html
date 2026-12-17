@@ -157,6 +157,8 @@
     .btn-secondary:hover:not(:disabled) { background: var(--divider_color) !important; }
     table { width: 100%; border-collapse: collapse; font-size: .85rem; }
     th { text-align: left; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text_color_secondary); padding: .3rem .5rem .3rem 0; }
+    .scroll-box { max-height: 29rem; overflow-y: auto; }
+    .scroll-box th { position: sticky; top: 0; background: var(--theme_bg_primary); z-index: 1; }
     td { padding: .35rem .5rem .35rem 0; border-top: 1px solid var(--divider_color); vertical-align: top; word-break: break-all; }
     td.mono, .mono { font-family: monospace; }
     .err { color: #c53030; }
@@ -287,11 +289,13 @@
   </div>
 
   <div class="test-section">
-    <h2>Recent blocks</h2>
-    <table>
-      <thead><tr><th>Time</th><th>IP</th><th>Host</th><th>Path</th><th>Source</th></tr></thead>
-      <tbody id="recent-body"><tr><td colspan="5" class="empty-note">No blocked requests since the plugin started.</td></tr></tbody>
-    </table>
+    <h2>Recent blocks <span id="recent-count" class="hint"></span></h2>
+    <div class="scroll-box">
+      <table>
+        <thead><tr><th>Time</th><th>IP</th><th>Host</th><th>Path</th><th>Source</th></tr></thead>
+        <tbody id="recent-body"><tr><td colspan="5" class="empty-note">No blocked requests yet.</td></tr></tbody>
+      </table>
+    </div>
     <h2 style="margin-top:1.5rem">Top blocked IPs</h2>
     <ul class="ip-list" id="top-list"><li><span class="empty-note">Nothing yet.</span></li></ul>
   </div>
@@ -375,8 +379,9 @@
       renderList('ip-list', d.manual_ips, 'No manual IPs added.', 'manual-remove');
 
       const recent = (d.recent_blocks || []).map(b =>
-        '<tr><td>' + esc(new Date(b.time).toLocaleTimeString()) + '</td><td class="mono">' + esc(b.ip) + '</td><td>' + esc(b.host) + '</td><td class="mono">' + esc(b.path) + '</td><td>' + esc(b.reason) + '</td></tr>');
-      $('recent-body').innerHTML = recent.join('') || '<tr><td colspan="5" class="empty-note">No blocked requests since the plugin started.</td></tr>';
+        '<tr><td>' + esc(new Date(b.time).toLocaleString()) + '</td><td class="mono">' + esc(b.ip) + '</td><td>' + esc(b.host) + '</td><td class="mono">' + esc(b.path) + '</td><td>' + esc(b.reason) + '</td></tr>');
+      $('recent-body').innerHTML = recent.join('') || '<tr><td colspan="5" class="empty-note">No blocked requests yet.</td></tr>';
+      $('recent-count').textContent = recent.length ? '(' + recent.length + ', scroll for more)' : '';
 
       const top = d.top_ips || [];
       $('top-list').innerHTML = top.length
