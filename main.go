@@ -36,7 +36,7 @@ var pluginSpec = plugin.IntroSpect{
 	Type:                  plugin.PluginType_Router,
 	VersionMajor:          1,
 	VersionMinor:          9,
-	VersionPatch:          5,
+	VersionPatch:          6,
 	DynamicCaptureSniff:   "/sniff",
 	DynamicCaptureIngress: "/block",
 	UIPath:                "/ui",
