@@ -83,28 +83,36 @@ func staleAfter(c config) time.Duration {
 	return d
 }
 
+// sourceInfo describes a source's current state (age since the last successful update, or since
+// start if it never loaded, plus the last error) in the same shape used for real alerts.
+func (e *engine) sourceInfo(s *source, now time.Time) (info staleInfo, neverLoaded bool) {
+	s.mu.Lock()
+	updated, lastErr := s.updated, s.lastErr
+	s.mu.Unlock()
+
+	suffix := ""
+	if lastErr != "" {
+		suffix = " (last error: " + clip(lastErr, 160) + ")"
+	}
+	info = staleInfo{List: redactURL(s.url), Err: lastErr}
+	if updated.IsZero() {
+		info.Age = now.Sub(e.started)
+		info.Msg = fmt.Sprintf("%s: not loaded %s after start%s", info.List, fmtAge(info.Age), suffix)
+		return info, true
+	}
+	info.Age = now.Sub(updated)
+	info.Msg = fmt.Sprintf("%s: no successful update for %s%s", info.List, fmtAge(info.Age), suffix)
+	return info, false
+}
+
 // staleSources returns the stale lists, keyed by source URL.
 func (e *engine) staleSources(now time.Time) map[string]staleInfo {
 	limit := staleAfter(e.config())
 	out := map[string]staleInfo{}
 	for _, s := range *e.sources.Load() {
-		s.mu.Lock()
-		updated, lastErr := s.updated, s.lastErr
-		s.mu.Unlock()
-
-		suffix := ""
-		if lastErr != "" {
-			suffix = " (last error: " + clip(lastErr, 160) + ")"
-		}
-		list := redactURL(s.url)
-		if updated.IsZero() {
-			if age := now.Sub(e.started); age > neverLoadedAfter {
-				out[s.url] = staleInfo{List: list, Age: age, Err: lastErr,
-					Msg: fmt.Sprintf("%s: not loaded %s after start%s", list, fmtAge(age), suffix)}
-			}
-		} else if age := now.Sub(updated); age > limit {
-			out[s.url] = staleInfo{List: list, Age: age, Err: lastErr,
-				Msg: fmt.Sprintf("%s: no successful update for %s%s", list, fmtAge(age), suffix)}
+		info, never := e.sourceInfo(s, now)
+		if (never && info.Age > neverLoadedAfter) || (!never && info.Age > limit) {
+			out[s.url] = info
 		}
 	}
 	return out
@@ -228,9 +236,10 @@ func urlErrorCause(err error) error {
 	return err
 }
 
-// ntfyTestHandler (POST) sends two test messages built from the saved texts with sample data:
-// one "out of date" and one "recovered". Their priorities are "default" so that automations
-// filtering on high priority are not triggered by a test.
+// ntfyTestHandler (POST) sends two test messages built from the saved texts and the REAL current
+// data of the first configured list (its URL, the time since its last successful update and its
+// last error), exactly as a real alert would look, with "[TEST] " in front of each title. Both use
+// priority "default" so automations filtering on high priority are not triggered by a test.
 func (e *engine) ntfyTestHandler(w http.ResponseWriter, r *http.Request) {
 	requirePost(func(w http.ResponseWriter, r *http.Request) {
 		cfg := e.config()
@@ -238,15 +247,18 @@ func (e *engine) ntfyTestHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Bad Request: save a ntfy URL first", http.StatusBadRequest)
 			return
 		}
-		const list = "https://lists.example/list.txt"
-		sample := staleInfo{List: list, Age: 25 * time.Hour, Err: "connection refused"}
-		sample.Msg = fmt.Sprintf("%s: no successful update for %s (last error: %s)", list, fmtAge(sample.Age), sample.Err)
-		title, text := alertTexts(cfg, sample)
+		srcs := *e.sources.Load()
+		if len(srcs) == 0 {
+			http.Error(w, "Bad Request: no blocklist configured", http.StatusBadRequest)
+			return
+		}
+		info, _ := e.sourceInfo(srcs[0], time.Now())
+		title, text := alertTexts(cfg, info)
 		if err := sendNtfy(cfg, "[TEST] "+title, text, "default"); err != nil {
 			http.Error(w, "Bad Gateway: "+err.Error(), http.StatusBadGateway)
 			return
 		}
-		title, text = recoverTexts(cfg, list)
+		title, text = recoverTexts(cfg, info.List)
 		if err := sendNtfy(cfg, "[TEST] "+title, text, "default"); err != nil {
 			http.Error(w, "Bad Gateway: "+err.Error(), http.StatusBadGateway)
 			return

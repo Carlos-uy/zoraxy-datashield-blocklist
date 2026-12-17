@@ -332,6 +332,40 @@ func TestNtfyTestHandler(t *testing.T) {
 	}
 }
 
+func TestNtfyTestUsesRealListData(t *testing.T) {
+	e, s := staleEngine(t)
+	srv, hits := ntfyServer(t, http.StatusOK)
+	now := time.Now()
+	s.mu.Lock()
+	s.updated, s.lastErr = now.Add(-3*time.Hour-5*time.Minute), "boom"
+	s.mu.Unlock()
+	if _, err := e.update(func(c *config) error {
+		c.NtfyURL = srv.URL
+		c.AlertText = "{{LIST}} | {{AGE}} | {{ERROR}}"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewRecorder()
+	e.ntfyTestHandler(rr, httptest.NewRequest(http.MethodPost, "/api/ntfy-test", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("code %d", rr.Code)
+	}
+	h := hits()
+	if len(h) != 2 {
+		t.Fatalf("hits = %+v", h)
+	}
+	if h[0].body != "https://lists.example/list.txt | 3h 5m | boom" {
+		t.Fatalf("alert body = %q (must use the real list, age and error, without the query string)", h[0].body)
+	}
+	if !strings.HasPrefix(h[0].title, "[TEST] ") || !strings.HasPrefix(h[1].title, "[TEST] ") {
+		t.Fatalf("titles = %q / %q", h[0].title, h[1].title)
+	}
+	if h[1].body != "https://lists.example/list.txt: updating again" {
+		t.Fatalf("recover body = %q", h[1].body)
+	}
+}
+
 func TestCustomAlertTexts(t *testing.T) {
 	info := staleInfo{List: "https://l.example/x.txt", Age: 25*time.Hour + 3*time.Minute, Err: "boom", Msg: "default sentence"}
 	title, text := alertTexts(config{}, info)
