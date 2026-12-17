@@ -244,8 +244,16 @@
     <div id="block-page-status" class="hint"></div>
     <div class="hint">Leave empty to use <code>block.html</code> next to the plugin if it exists, otherwise the built-in page. Edits to the file are picked up within a few seconds. The environment variable <code>DATASHIELD_BLOCK_PAGE</code>, when set on Zoraxy, takes priority over this field.</div>
     <div class="row">
-      <a class="btn-link btn-secondary" href="api/block-page" target="_blank" rel="noopener">Preview current page</a>
-      <a class="btn-link btn-secondary" href="api/block-page?default=1" download="block.html">Download default template</a>
+      <button type="button" class="btn-secondary" data-act="bp-preview">Preview current page</button>
+      <button type="button" class="btn-secondary" data-act="bp-template">Show default template</button>
+    </div>
+    <div id="bp-panel" style="display:none; margin-top:.75rem">
+      <iframe id="bp-frame" title="Block page preview" sandbox style="display:none; width:100%; height:420px; border:1px solid var(--divider_color); border-radius:6px; background:#fff"></iframe>
+      <div id="bp-tpl" style="display:none">
+        <textarea id="bp-text" readonly spellcheck="false" style="width:100%; height:260px; font-family:monospace; font-size:.8rem"></textarea>
+        <div class="row"><button type="button" class="btn-secondary" data-act="bp-copy">Copy template</button>
+        <span class="hint">Save it as <code>block.html</code> in the plugin folder and edit it.</span></div>
+      </div>
     </div>
   </div>
 
@@ -437,6 +445,22 @@
       },
       'save-settings': () => saveSettings(lines('urls-input')),
       'reset-urls': () => { $('urls-input').value = ''; saveSettings([]); },
+      'bp-preview': () => {
+        $('bp-panel').style.display = 'block'; $('bp-tpl').style.display = 'none';
+        const f = $('bp-frame'); f.style.display = 'block'; f.src = 'api/block-page?t=' + Date.now();
+      },
+      'bp-template': async () => {
+        $('bp-panel').style.display = 'block'; $('bp-frame').style.display = 'none';
+        try {
+          const r = await fetch('api/block-page?default=1');
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          $('bp-text').value = await r.text(); $('bp-tpl').style.display = 'block';
+        } catch (err) { alert('Could not load the template: ' + err.message); }
+      },
+      'bp-copy': () => {
+        const t = $('bp-text'); t.focus(); t.select();
+        try { document.execCommand('copy'); } catch (_) {}
+      },
       'manual-add': listAction('api/add-ip', 'ip-input'),
       'manual-remove': listAction('api/remove-ip'),
       'allow-add': listAction('api/allow-add', 'allow-input'),
