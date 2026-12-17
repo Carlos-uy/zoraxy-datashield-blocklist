@@ -161,7 +161,20 @@
     body.darkTheme .alert-banner { background: #3a1a1a; color: #fed7d7; border-color: #7b2d2d; }
     .alert-banner ul { margin: .35rem 0 0 1.1rem; padding: 0; }
     .sub-h { font-size: .9rem; margin: 1.25rem 0 .25rem; }
-    .var-select { margin-top: .35rem; max-width: 100%; font-size: .8rem; }
+    .test-section input[type="text"], .test-section input[type="password"], .var-select {
+      border: 1px solid var(--divider_color);
+      border-radius: 6px;
+      padding: .55rem .75rem;
+      font-size: .9rem;
+      outline: none;
+      background: var(--input_color);
+      color: var(--text_color);
+      box-sizing: border-box;
+    }
+    .test-section > input[type="text"], .test-section > input[type="password"], .var-select { display: block; width: 100%; }
+    .row input[type="text"] { flex: 1; min-width: 12rem; }
+    .test-section input[type="text"]:focus, .test-section input[type="password"]:focus, .var-select:focus { border-color: var(--theme_highlight); }
+    .var-select { margin-top: .35rem; font-size: .8rem; padding: .35rem .6rem; color: var(--text_color_secondary); }
     .check-row { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; font-size: .9rem; }
     .host-ips { font-size: .75rem; color: var(--text_color_secondary); margin-left: .5rem; }
     .scroll-box { max-height: 29rem; overflow-y: auto; }
