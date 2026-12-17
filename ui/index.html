@@ -148,6 +148,10 @@
     .field-label:first-of-type { margin-top: 0; }
     .hint { font-size: .78rem; color: var(--text_color_secondary); margin-top: .35rem; }
     .row { display: flex; gap: .5rem; align-items: center; margin-top: 1rem; flex-wrap: wrap; }
+    a.btn-link {
+      display: inline-block; text-decoration: none; border-radius: 6px;
+      padding: .6rem 1.25rem; cursor: pointer; font-size: .95rem; transition: background .15s;
+    }
     .btn-secondary { background: transparent; color: var(--text_color); border: 1px solid var(--divider_color); }
     body.darkTheme .btn-secondary { background: transparent; }
     .btn-secondary:hover:not(:disabled) { background: var(--divider_color) !important; }
@@ -240,8 +244,8 @@
     <div id="block-page-status" class="hint"></div>
     <div class="hint">Leave empty to use <code>block.html</code> next to the plugin if it exists, otherwise the built-in page. Edits to the file are picked up within a few seconds. The environment variable <code>DATASHIELD_BLOCK_PAGE</code>, when set on Zoraxy, takes priority over this field.</div>
     <div class="row">
-      <a href="api/block-page" target="_blank" rel="noopener"><button type="button" class="btn-secondary">Preview current page</button></a>
-      <a href="api/block-page?default=1"><button type="button" class="btn-secondary">Download default template</button></a>
+      <a class="btn-link btn-secondary" href="api/block-page" target="_blank" rel="noopener">Preview current page</a>
+      <a class="btn-link btn-secondary" href="api/block-page?default=1" download="block.html">Download default template</a>
     </div>
   </div>
 
