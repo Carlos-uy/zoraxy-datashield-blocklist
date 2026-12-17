@@ -278,11 +278,11 @@
     <div id="ntfy-token-state" class="hint"></div>
 
     <h3 class="sub-h">Message texts (optional)</h3>
-    <div class="hint">Leave a field empty to use the default shown in grey. Placeholders: <code>{{LIST}}</code> (list URL without credentials), <code>{{AGE}}</code> (time without a successful update) and <code>{{ERROR}}</code> (last error, may be empty). Plain text; accents and emoji are fine.</div>
+    <div class="hint">Leave a field empty to use the default (the grey example shows how the variables are written; the default message leaves out the error part when there is none). Placeholders: <code>{{LIST}}</code> (list URL without credentials), <code>{{AGE}}</code> (time without a successful update) and <code>{{ERROR}}</code> (last error, may be empty). Plain text; accents and emoji are fine.</div>
     <label class="field-label" for="alert-title">Title when a list is out of date</label>
     <input type="text" id="alert-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list out of date" data-alert="1" />
     <label class="field-label" for="alert-text">Message when a list is out of date</label>
-    <textarea id="alert-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: no successful update for {{AGE}} (last error: ...)" data-alert="1"></textarea>
+    <textarea id="alert-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: no successful update for {{AGE}} (last error: {{ERROR}})" data-alert="1"></textarea>
     <label class="field-label" for="recover-title">Title when a list recovers</label>
     <input type="text" id="recover-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list recovered" data-alert="1" />
     <label class="field-label" for="recover-text">Message when a list recovers</label>
