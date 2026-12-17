@@ -121,6 +121,43 @@
     body.darkTheme .btn-remove { background: #3a1a1a; color: #fc8181; }
     body.darkTheme .btn-remove:hover:not(:disabled) { background: #4a2020; }
     .empty-note { color: var(--text_color_secondary); font-size: .875rem; }
+    textarea {
+      width: 100%;
+      min-height: 5.5rem;
+      border: 1px solid var(--divider_color);
+      border-radius: 6px;
+      padding: .55rem .75rem;
+      font-family: monospace;
+      font-size: .85rem;
+      outline: none;
+      resize: vertical;
+      background: var(--input_color);
+      color: var(--text_color);
+    }
+    textarea:focus, .num-input:focus { border-color: var(--theme_highlight); }
+    .num-input {
+      width: 7rem;
+      border: 1px solid var(--divider_color);
+      border-radius: 6px;
+      padding: .45rem .6rem;
+      font-size: .95rem;
+      background: var(--input_color);
+      color: var(--text_color);
+    }
+    .field-label { display: block; font-size: .8rem; color: var(--text_color_secondary); margin: .9rem 0 .35rem; }
+    .field-label:first-of-type { margin-top: 0; }
+    .hint { font-size: .78rem; color: var(--text_color_secondary); margin-top: .35rem; }
+    .row { display: flex; gap: .5rem; align-items: center; margin-top: 1rem; flex-wrap: wrap; }
+    .btn-secondary { background: transparent; color: var(--text_color); border: 1px solid var(--divider_color); }
+    body.darkTheme .btn-secondary { background: transparent; }
+    .btn-secondary:hover:not(:disabled) { background: var(--divider_color) !important; }
+    table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    th { text-align: left; font-size: .7rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text_color_secondary); padding: .3rem .5rem .3rem 0; }
+    td { padding: .35rem .5rem .35rem 0; border-top: 1px solid var(--divider_color); vertical-align: top; word-break: break-all; }
+    td.mono, .mono { font-family: monospace; }
+    .err { color: #c53030; }
+    body.darkTheme .err { color: #fc8181; }
+    .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; }
   </style>
 </head>
 <body>
@@ -139,7 +176,7 @@
     window.addEventListener('storage', applyZoraxyTheme);
   </script>
   <h1>Data-Shield Blocklist</h1>
-  <p class="subtitle">IPv4 Blocklist &mdash; blocks malicious IPs, refreshed every 6 hours</p>
+  <p class="subtitle">Blocks malicious IPs from the Data-Shield list (and optional extra lists) &mdash; allowlist, trusted proxies and cached lists included</p>
 
   <div class="grid">
     <div class="card">
@@ -147,7 +184,7 @@
       <div id="status-val"><span class="badge badge-loading">Loading…</span></div>
     </div>
     <div class="card">
-      <div class="card-label">Blocked IPs in list</div>
+      <div class="card-label">Entries in lists</div>
       <div class="card-value" id="ip-count">—</div>
     </div>
     <div class="card">
@@ -160,155 +197,222 @@
     </div>
   </div>
 
-  <button id="refresh-btn" onclick="forceRefresh()">Refresh Blocklist Now</button>
+  <button id="refresh-btn" data-act="refresh">Refresh Lists Now</button>
   <div id="msg"></div>
 
   <div class="test-section">
-    <h2>Blocklist URL</h2>
-    <div class="add-row">
-      <input type="text" id="url-input" />
-      <button onclick="saveURL()">Save</button>
-      <button onclick="resetURL()">Reset</button>
+    <h2>Blocklists</h2>
+    <label class="field-label" for="urls-input">List URLs (one per line &mdash; plain text, one IP or CIDR per line)</label>
+    <textarea id="urls-input" spellcheck="false"></textarea>
+    <div class="hint">Leave empty to use the default Data-Shield list. Lists are combined; if one fails, its last good data is kept. The default list falls back to the official GitLab, Codeberg and Bitbucket mirrors.</div>
+    <div class="row">
+      <label for="refresh-input">Refresh every</label>
+      <input class="num-input" type="number" id="refresh-input" min="15" max="10080" step="5" />
+      <span>minutes</span>
+      <label for="min-input" style="margin-left:1rem">Min. entries per list</label>
+      <input class="num-input" type="number" id="min-input" min="1" step="1" />
+    </div>
+    <div class="row">
+      <button data-act="save-settings">Save</button>
+      <button class="btn-secondary" data-act="reset-urls">Reset to default list</button>
+    </div>
+    <table style="margin-top:1.25rem">
+      <thead><tr><th>List</th><th>Entries</th><th>Updated</th><th>Status</th></tr></thead>
+      <tbody id="sources-body"><tr><td colspan="4" class="empty-note">Loading…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="test-section">
+    <h2>Trusted proxies</h2>
+    <label class="field-label" for="proxies-input">IPs / CIDRs of reverse proxies in front of Zoraxy (one per line)</label>
+    <textarea id="proxies-input" spellcheck="false" placeholder="e.g. your CDN or load balancer ranges"></textarea>
+    <div class="hint">Only requests coming from these addresses may tell the plugin the real client IP (CF-Connecting-IP, X-Forwarded-For, X-Real-IP). Leave empty if clients connect to Zoraxy directly.</div>
+    <div class="row"><button data-act="save-settings">Save</button></div>
+  </div>
+
+  <div class="two-col">
+    <div class="test-section">
+      <h2>Allowlist (never blocked)</h2>
+      <div class="add-row">
+        <input type="text" id="allow-input" placeholder="1.2.3.4 or 203.0.113.0/24" />
+        <button data-act="allow-add">Add</button>
+      </div>
+      <ul class="ip-list" id="allow-list"><li><span class="empty-note">No allowlisted IPs.</span></li></ul>
+    </div>
+
+    <div class="test-section">
+      <h2>Manual blocklist</h2>
+      <div class="add-row">
+        <input type="text" id="ip-input" placeholder="1.2.3.4 or 203.0.113.0/24" />
+        <button data-act="manual-add">Add</button>
+      </div>
+      <ul class="ip-list" id="ip-list"><li><span class="empty-note">No manual IPs added.</span></li></ul>
     </div>
   </div>
 
   <div class="test-section">
-    <h2>Manual test IPs</h2>
-    <div class="add-row">
-      <input type="text" id="ip-input" placeholder="1.2.3.4" />
-      <button onclick="addIP()">Add</button>
-    </div>
-    <ul class="ip-list" id="ip-list">
-      <li><span class="empty-note">No manual IPs added.</span></li>
-    </ul>
+    <h2>Recent blocks</h2>
+    <table>
+      <thead><tr><th>Time</th><th>IP</th><th>Host</th><th>Path</th><th>Source</th></tr></thead>
+      <tbody id="recent-body"><tr><td colspan="5" class="empty-note">No blocked requests since the plugin started.</td></tr></tbody>
+    </table>
+    <h2 style="margin-top:1.5rem">Top blocked IPs</h2>
+    <ul class="ip-list" id="top-list"><li><span class="empty-note">Nothing yet.</span></li></ul>
   </div>
 
   <script>
+    const $ = id => document.getElementById(id);
+    let msgTimer;
+
     function getCsrfToken() {
       const meta = document.querySelector('meta[name="zoraxy.csrf.Token"]');
       return meta ? meta.getAttribute('content') : '';
     }
 
-    function fmt(n) {
-      return Number(n).toLocaleString();
+    function fmt(n) { return Number(n).toLocaleString(); }
+
+    // Everything coming from the server (and especially request paths/hosts, which are
+    // attacker-controlled) is escaped before being put into innerHTML.
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
-    function renderManualIPs(ips) {
-      const list = document.getElementById('ip-list');
-      if (!ips || ips.length === 0) {
-        list.innerHTML = '<li><span class="empty-note">No manual IPs added.</span></li>';
+    function flash(text, ms) {
+      $('msg').textContent = text;
+      clearTimeout(msgTimer);
+      if (ms) msgTimer = setTimeout(() => { $('msg').textContent = ''; }, ms);
+    }
+
+    function api(path, opts) {
+      const o = Object.assign({ method: 'POST', headers: {} }, opts || {});
+      o.headers['X-CSRF-Token'] = getCsrfToken();
+      return fetch(path, o).then(r => {
+        if (!r.ok) return r.text().then(t => { throw new Error(t.trim() || r.statusText); });
+        return r.json();
+      });
+    }
+
+    function renderList(id, items, empty, act) {
+      const list = $(id);
+      if (!items || items.length === 0) {
+        list.innerHTML = '<li><span class="empty-note">' + esc(empty) + '</span></li>';
         return;
       }
-      ips.sort();
-      list.innerHTML = ips.map(ip =>
-        `<li><span>${ip}</span><button class="btn-remove" onclick="removeIP('${ip}')">Remove</button></li>`
+      list.innerHTML = items.map(ip =>
+        '<li><span>' + esc(ip) + '</span><button class="btn-remove" data-act="' + act + '" data-ip="' + esc(ip) + '">Remove</button></li>'
       ).join('');
+    }
+
+    function setIfIdle(id, value) {
+      const el = $(id);
+      if (document.activeElement !== el && !el.dataset.dirty) el.value = value;
+    }
+
+    function when(iso) {
+      return iso && !iso.startsWith('0001-') ? new Date(iso).toLocaleString() : 'Never';
+    }
+
+    function render(d) {
+      $('status-val').innerHTML = d.loaded
+        ? '<span class="badge badge-ok">Active</span>'
+        : '<span class="badge badge-err">Not loaded</span>';
+      $('ip-count').textContent = fmt(d.ip_count);
+      $('blocked-count').textContent = fmt(d.blocked_count);
+      $('last-updated').textContent = when(d.last_updated);
+
+      setIfIdle('urls-input', (d.sources || []).map(s => s.url).join('\n'));
+      setIfIdle('refresh-input', d.refresh_minutes);
+      setIfIdle('min-input', d.min_valid_entries);
+      setIfIdle('proxies-input', (d.trusted_proxies || []).join('\n'));
+
+      const rows = (d.sources || []).map(s => {
+        const status = s.error
+          ? '<span class="err">' + esc(s.error) + '</span>' + (s.count ? '<br><span class="empty-note">Using last good data</span>' : '')
+          : (s.count ? 'OK' + (s.active_url && s.active_url !== s.url.split('?')[0] ? '<br><span class="empty-note">via ' + esc(s.active_url) + '</span>' : '') : 'Waiting…');
+        return '<tr><td class="mono">' + esc(s.url.split('?')[0]) + '</td><td>' + fmt(s.count) + '</td><td>' + esc(when(s.last_updated)) + '</td><td>' + status + '</td></tr>';
+      });
+      $('sources-body').innerHTML = rows.join('') || '<tr><td colspan="4" class="empty-note">No lists configured.</td></tr>';
+
+      renderList('allow-list', d.allowlist, 'No allowlisted IPs.', 'allow-remove');
+      renderList('ip-list', d.manual_ips, 'No manual IPs added.', 'manual-remove');
+
+      const recent = (d.recent_blocks || []).map(b =>
+        '<tr><td>' + esc(new Date(b.time).toLocaleTimeString()) + '</td><td class="mono">' + esc(b.ip) + '</td><td>' + esc(b.host) + '</td><td class="mono">' + esc(b.path) + '</td><td>' + esc(b.reason) + '</td></tr>');
+      $('recent-body').innerHTML = recent.join('') || '<tr><td colspan="5" class="empty-note">No blocked requests since the plugin started.</td></tr>';
+
+      const top = d.top_ips || [];
+      $('top-list').innerHTML = top.length
+        ? top.map(t => '<li><span>' + esc(t.ip) + '</span><span>' + fmt(t.count) + '</span></li>').join('')
+        : '<li><span class="empty-note">Nothing yet.</span></li>';
     }
 
     function load() {
       fetch('api/status')
         .then(r => r.json())
-        .then(d => {
-          const el = document.getElementById('status-val');
-          if (d.loaded) {
-            el.innerHTML = '<span class="badge badge-ok">Active</span>';
-          } else {
-            el.innerHTML = '<span class="badge badge-err">Not loaded</span>';
-          }
-          document.getElementById('ip-count').textContent = fmt(d.ip_count);
-          document.getElementById('blocked-count').textContent = fmt(d.blocked_count);
-          const zero = '0001-01-01T00:00:00Z';
-          const upd = d.last_updated && d.last_updated !== zero
-            ? new Date(d.last_updated).toLocaleString()
-            : 'Never';
-          document.getElementById('last-updated').textContent = upd;
-          const urlInput = document.getElementById('url-input');
-          if (document.activeElement !== urlInput && !urlInput.dataset.dirty) urlInput.value = d.blocklist_url;
-          renderManualIPs(d.manual_ips);
-        })
-        .catch(() => {
-          document.getElementById('status-val').innerHTML =
-            '<span class="badge badge-err">Unreachable</span>';
-        });
+        .then(render)
+        .catch(() => { $('status-val').innerHTML = '<span class="badge badge-err">Unreachable</span>'; });
     }
 
-    function addIP() {
-      const input = document.getElementById('ip-input');
-      const ip = input.value.trim();
-      if (!ip) return;
-      fetch('api/add-ip?ip=' + encodeURIComponent(ip))
-        .then(r => {
-          if (!r.ok) return r.text().then(t => { throw new Error(t.trim()); });
-          return r.json();
-        })
-        .then(() => { input.value = ''; load(); })
-        .catch(e => {
-          document.getElementById('msg').textContent = 'Error: ' + e.message;
-          setTimeout(() => { document.getElementById('msg').textContent = ''; }, 4000);
-        });
+    function lines(id) {
+      return $(id).value.split('\n').map(s => s.trim()).filter(Boolean);
     }
 
-    function removeIP(ip) {
-      fetch('api/remove-ip?ip=' + encodeURIComponent(ip))
-        .then(r => { if (!r.ok) throw new Error(); })
-        .then(() => load())
-        .catch(() => {
-          document.getElementById('msg').textContent = 'Failed to remove IP.';
-          setTimeout(() => { document.getElementById('msg').textContent = ''; }, 4000);
-        });
-    }
-
-    document.getElementById('url-input').addEventListener('input', e => { e.target.dataset.dirty = '1'; });
-
-    function postURL(url) {
-      const msg = document.getElementById('msg');
-      fetch('api/set-url?url=' + encodeURIComponent(url), {
-        method: 'POST',
-        headers: { 'X-CSRF-Token': getCsrfToken() }
-      })
-        .then(r => {
-          if (!r.ok) return r.text().then(t => { throw new Error(t.trim()); });
-          return r.json();
-        })
-        .then(d => {
-          const input = document.getElementById('url-input');
-          input.value = d.url;
-          delete input.dataset.dirty;
-          msg.textContent = 'URL saved. Downloading blocklist…';
-          setTimeout(() => { load(); msg.textContent = ''; }, 6000);
-        })
-        .catch(e => {
-          msg.textContent = 'Error: ' + e.message;
-          setTimeout(() => { msg.textContent = ''; }, 4000);
-        });
-    }
-
-    function saveURL() { postURL(document.getElementById('url-input').value.trim()); }
-    function resetURL() { postURL(''); }
-
-    function forceRefresh() {
-      const btn = document.getElementById('refresh-btn');
-      const msg = document.getElementById('msg');
-      btn.disabled = true;
-      msg.textContent = 'Refresh started…';
-      fetch('api/refresh', {
-        method: 'POST',
-        headers: { 'X-CSRF-Token': getCsrfToken() }
-      })
-        .then(r => r.json())
+    function saveSettings(urls) {
+      const body = {
+        blocklist_urls: urls,
+        refresh_minutes: parseInt($('refresh-input').value, 10) || 0,
+        min_valid_entries: parseInt($('min-input').value, 10) || 0,
+        trusted_proxies: lines('proxies-input')
+      };
+      return api('api/settings', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         .then(() => {
-          msg.textContent = 'Downloading blocklist — this may take a few seconds.';
-          setTimeout(() => {
-            load();
-            btn.disabled = false;
-            msg.textContent = '';
-          }, 6000);
+          ['urls-input', 'refresh-input', 'min-input', 'proxies-input'].forEach(id => delete $(id).dataset.dirty);
+          flash('Settings saved. Downloading lists…');
+          setTimeout(() => { load(); flash(''); }, 6000);
+          load();
         })
-        .catch(() => {
-          msg.textContent = 'Request failed. Check plugin logs.';
-          btn.disabled = false;
-        });
+        .catch(e => flash('Error: ' + e.message, 6000));
     }
+
+    function listAction(path, inputId) {
+      const input = inputId ? $(inputId) : null;
+      return function (ip) {
+        ip = (ip !== undefined ? ip : input.value).trim();
+        if (!ip) return;
+        api(path + '?ip=' + encodeURIComponent(ip))
+          .then(() => { if (input) input.value = ''; load(); })
+          .catch(e => flash('Error: ' + e.message, 5000));
+      };
+    }
+
+    const actions = {
+      'refresh': () => {
+        const btn = $('refresh-btn');
+        btn.disabled = true;
+        flash('Refresh started…');
+        api('api/refresh')
+          .then(() => {
+            flash('Downloading lists — this may take a few seconds.');
+            setTimeout(() => { load(); btn.disabled = false; flash(''); }, 6000);
+          })
+          .catch(() => { flash('Request failed. Check plugin logs.', 5000); btn.disabled = false; });
+      },
+      'save-settings': () => saveSettings(lines('urls-input')),
+      'reset-urls': () => { $('urls-input').value = ''; saveSettings([]); },
+      'manual-add': listAction('api/add-ip', 'ip-input'),
+      'manual-remove': listAction('api/remove-ip'),
+      'allow-add': listAction('api/allow-add', 'allow-input'),
+      'allow-remove': listAction('api/allow-remove')
+    };
+
+    document.addEventListener('click', e => {
+      const el = e.target.closest('[data-act]');
+      if (el && actions[el.dataset.act]) actions[el.dataset.act](el.dataset.ip);
+    });
+    ['urls-input', 'refresh-input', 'min-input', 'proxies-input'].forEach(id =>
+      $(id).addEventListener('input', e => { e.target.dataset.dirty = '1'; }));
+    [['ip-input', 'manual-add'], ['allow-input', 'allow-add']].forEach(([id, act]) =>
+      $(id).addEventListener('keydown', e => { if (e.key === 'Enter') actions[act](); }));
 
     load();
     setInterval(load, 30000);

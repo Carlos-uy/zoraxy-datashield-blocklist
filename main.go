@@ -1,19 +1,19 @@
 package main
 
 import (
-	"bufio"
+	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"log"
-	"net"
 	"net/http"
-	"net/url"
 	"os"
+	"os/signal"
+	"slices"
+	"sort"
 	"strings"
-	"sync"
-	"sync/atomic"
+	"syscall"
 	"time"
 
 	plugin "github.com/yax/zoraxy-datashield-blocklist/mod/zoraxy_plugin"
@@ -22,57 +22,19 @@ import (
 //go:embed ui
 var uiFiles embed.FS
 
-const (
-	pluginID        = "fr.madyanne.zoraxy.datashield-blocklist"
-	defaultURL      = "https://raw.githubusercontent.com/duggytuxy/Data-Shield_IPv4_Blocklist/refs/heads/main/prod_data-shield_ipv4_blocklist.txt"
-	refreshInterval = 6 * time.Hour
-	minValidIPs     = 1000
-	configFile      = "config.json"
-)
-
-var (
-	blocklist   map[string]struct{}
-	blocklistMu sync.RWMutex
-	lastUpdated time.Time
-
-	blocklistURL   = defaultURL
-	blocklistURLMu sync.RWMutex
-
-	manualBlocklist   = map[string]struct{}{}
-	manualBlocklistMu sync.RWMutex
-
-	blockedCount atomic.Int64
-	ipCount      atomic.Int64
-
-	privateNets []*net.IPNet
-)
-
-func init() {
-	for _, cidr := range []string{
-		"10.0.0.0/8",
-		"172.16.0.0/12",
-		"192.168.0.0/16",
-		"127.0.0.0/8",
-		"169.254.0.0/16",
-		"100.64.0.0/10",
-	} {
-		_, network, _ := net.ParseCIDR(cidr)
-		privateNets = append(privateNets, network)
-	}
-	blocklist = make(map[string]struct{})
-}
+const pluginID = "fr.madyanne.zoraxy.datashield-blocklist"
 
 var pluginSpec = plugin.IntroSpect{
-	ID:            pluginID,
-	Name:          "Data-Shield Blocklist",
-	Author:        "Yax",
-	AuthorContact: "",
-	Description:   "Blocks incoming connections from IPs listed in the Data-Shield IPv4 Blocklist (~100k IPs, updated every 6h).",
-	URL:           "https://github.com/kianby/zoraxy-datashield-blocklist",
-	Type:          plugin.PluginType_Router,
-	VersionMajor:  1,
-	VersionMinor:  4,
-	VersionPatch:  0,
+	ID:                    pluginID,
+	Name:                  "Data-Shield Blocklist",
+	Author:                "Yax",
+	AuthorContact:         "",
+	Description:           "Blocks incoming connections from IPs listed in the Data-Shield IPv4 Blocklist (~100k IPs) and optional extra lists, with allowlist and trusted-proxy support.",
+	URL:                   "https://github.com/Carlos-uy/zoraxy-datashield-blocklist",
+	Type:                  plugin.PluginType_Router,
+	VersionMajor:          1,
+	VersionMinor:          5,
+	VersionPatch:          0,
 	DynamicCaptureSniff:   "/sniff",
 	DynamicCaptureIngress: "/block",
 	UIPath:                "/ui",
@@ -84,36 +46,47 @@ func main() {
 		log.Fatal("[datashield] Failed to receive configure spec:", err)
 	}
 
-	loadConfig()
-	if err := refreshBlocklist(); err != nil {
-		log.Printf("[datashield] Warning: initial blocklist load failed: %v — the blocklist is EMPTY and the plugin is blocking nothing until a refresh succeeds", err)
-	}
+	e := newEngine(".")
+	e.load() // config + cached lists + stats: protection starts before any download completes
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	go func() {
-		ticker := time.NewTicker(refreshInterval)
-		defer ticker.Stop()
-		for range ticker.C {
-			if err := refreshBlocklist(); err != nil {
-				log.Printf("[datashield] Blocklist refresh failed: %v", err)
-			}
+		if err := e.refreshAll(false); err != nil {
+			log.Printf("[datashield] Initial refresh failed (cached lists stay active): %v", err)
 		}
+	}()
+	go e.refreshLoop(ctx)
+	go e.statsLoop(ctx)
+
+	// Persist the blocked counter when Zoraxy stops the plugin with a signal.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sigs
+		cancel()
+		e.saveStats()
+		os.Exit(0)
 	}()
 
 	mux := http.NewServeMux()
 	router := plugin.NewPathRouter()
-
-	router.RegisterDynamicSniffHandler("/sniff", mux, sniffHandler)
+	router.RegisterDynamicSniffHandler("/sniff", mux, e.sniffHandler)
 	router.RegisterDynamicCaptureHandle("/block", mux, blockHandler)
 
 	uiRouter := plugin.NewPluginEmbedUIRouter(pluginID, &uiFiles, "/ui", "/ui")
 	uiRouter.RegisterTerminateHandler(func() {
 		log.Println("[datashield] Plugin terminated by Zoraxy")
+		cancel()
+		e.saveStats()
 	}, mux)
-	uiRouter.HandleFunc("/api/status", statusHandler, mux)
-	uiRouter.HandleFunc("/api/refresh", refreshHandler, mux)
-	uiRouter.HandleFunc("/api/set-url", setURLHandler, mux)
-	uiRouter.HandleFunc("/api/add-ip", addIPHandler, mux)
-	uiRouter.HandleFunc("/api/remove-ip", removeIPHandler, mux)
+	uiRouter.HandleFunc("/api/status", e.statusHandler, mux)
+	uiRouter.HandleFunc("/api/refresh", e.refreshHandler, mux)
+	uiRouter.HandleFunc("/api/settings", e.settingsHandler, mux)
+	uiRouter.HandleFunc("/api/add-ip", e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, true), mux)
+	uiRouter.HandleFunc("/api/remove-ip", e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, false), mux)
+	uiRouter.HandleFunc("/api/allow-add", e.listHandler(func(c *config) *[]string { return &c.Allowlist }, true), mux)
+	uiRouter.HandleFunc("/api/allow-remove", e.listHandler(func(c *config) *[]string { return &c.Allowlist }, false), mux)
 	uiRouter.AttachHandlerToMux(mux)
 
 	addr := fmt.Sprintf("127.0.0.1:%d", configSpec.Port)
@@ -122,45 +95,18 @@ func main() {
 }
 
 // sniffHandler is called by Zoraxy for every incoming request.
-// It returns SniffResultAccept to block the IP, or SniffResultSkip to let it through.
-func sniffHandler(req *plugin.DynamicSniffForwardRequest) plugin.SniffResult {
-	ip, _, err := net.SplitHostPort(req.RemoteAddr)
-	if err != nil {
-		return plugin.SniffResultSkip
-	}
-
-	parsed := net.ParseIP(ip)
-	if parsed == nil || parsed.To4() == nil {
-		// Skip IPv6 — the Data-Shield list is IPv4 only
-		return plugin.SniffResultSkip
-	}
-
-	for _, network := range privateNets {
-		if network.Contains(parsed) {
-			return plugin.SniffResultSkip
-		}
-	}
-
-	blocklistMu.RLock()
-	_, blocked := blocklist[ip]
-	blocklistMu.RUnlock()
-
+// It returns SniffResultAccept to block the request, or SniffResultSkip to let it through.
+func (e *engine) sniffHandler(req *plugin.DynamicSniffForwardRequest) plugin.SniffResult {
+	ip, reason, blocked := e.evaluate(req.RemoteAddr, http.Header(req.Header))
 	if !blocked {
-		manualBlocklistMu.RLock()
-		_, blocked = manualBlocklist[ip]
-		manualBlocklistMu.RUnlock()
+		return plugin.SniffResultSkip
 	}
-
-	if blocked {
-		return plugin.SniffResultAccept
-	}
-	return plugin.SniffResultSkip
+	e.recordBlock(ip, req.Hostname, req.RequestURI, reason)
+	return plugin.SniffResultAccept
 }
 
 // blockHandler is called by Zoraxy when sniffHandler returns SniffResultAccept.
-// It returns a 403 Forbidden response to the client.
 func blockHandler(w http.ResponseWriter, r *http.Request) {
-	blockedCount.Add(1)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	fmt.Fprint(w, `<!DOCTYPE html>
@@ -181,223 +127,213 @@ func blockHandler(w http.ResponseWriter, r *http.Request) {
 </html>`)
 }
 
-// refreshBlocklist downloads the Data-Shield IPv4 Blocklist and replaces the in-memory map.
-// On failure, the existing blocklist is kept unchanged.
-func refreshBlocklist() error {
-	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(getBlocklistURL())
-	if err != nil {
-		return fmt.Errorf("download: %w", err)
-	}
-	defer resp.Body.Close()
+// ---- API ------------------------------------------------------------------------------------
 
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected HTTP status %d", resp.StatusCode)
-	}
-
-	newList, err := parseBlocklist(resp.Body)
-	if err != nil {
-		return err
-	}
-
-	blocklistMu.Lock()
-	blocklist = newList
-	lastUpdated = time.Now()
-	blocklistMu.Unlock()
-
-	ipCount.Store(int64(len(newList)))
-	log.Printf("[datashield] Blocklist updated: %d IPs loaded", len(newList))
-	return nil
-}
-
-// parseBlocklist reads one IPv4 address per line, skipping blanks, comments and invalid lines.
-// It fails if fewer than minValidIPs valid addresses are found, so a bad download never replaces a good list.
-func parseBlocklist(r io.Reader) (map[string]struct{}, error) {
-	// Pre-allocate with a capacity slightly above the expected ~100k entries
-	list := make(map[string]struct{}, 110000)
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		parsed := net.ParseIP(line)
-		if parsed == nil || parsed.To4() == nil {
-			continue
-		}
-		list[parsed.String()] = struct{}{}
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("parse: %w", err)
-	}
-	if len(list) < minValidIPs {
-		return nil, fmt.Errorf("only %d valid IPs found (need at least %d), keeping existing list", len(list), minValidIPs)
-	}
-	return list, nil
-}
-
-type config struct {
-	BlocklistURL string `json:"blocklist_url"`
-}
-
-func getBlocklistURL() string {
-	blocklistURLMu.RLock()
-	defer blocklistURLMu.RUnlock()
-	return blocklistURL
-}
-
-func setBlocklistURL(u string) {
-	blocklistURLMu.Lock()
-	blocklistURL = u
-	blocklistURLMu.Unlock()
-}
-
-func loadConfig() {
-	data, err := os.ReadFile(configFile)
-	if err != nil {
-		return
-	}
-	var c config
-	if err := json.Unmarshal(data, &c); err != nil || validateURL(c.BlocklistURL) != nil {
-		log.Printf("[datashield] Ignoring invalid %s, using default URL", configFile)
-		return
-	}
-	setBlocklistURL(c.BlocklistURL)
-}
-
-func saveConfig(u string) error {
-	data, err := json.Marshal(config{BlocklistURL: u})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(configFile, data, 0o644)
-}
-
-func validateURL(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("must be a valid http or https URL")
-	}
-	return nil
+type sourceStatus struct {
+	URL         string    `json:"url"`
+	ActiveURL   string    `json:"active_url,omitempty"`
+	Count       int       `json:"count"`
+	LastUpdated time.Time `json:"last_updated"`
+	Error       string    `json:"error,omitempty"`
 }
 
 type statusResponse struct {
-	Loaded       bool      `json:"loaded"`
-	IPCount      int64     `json:"ip_count"`
-	LastUpdated  time.Time `json:"last_updated"`
-	BlockedCount int64     `json:"blocked_count"`
-	ManualIPs    []string  `json:"manual_ips"`
-	BlocklistURL string    `json:"blocklist_url"`
+	Loaded          bool           `json:"loaded"`
+	IPCount         int64          `json:"ip_count"`
+	LastUpdated     time.Time      `json:"last_updated"`
+	BlockedCount    int64          `json:"blocked_count"`
+	Sources         []sourceStatus `json:"sources"`
+	BlocklistURL    string         `json:"blocklist_url"` // first source, kept for compatibility
+	RefreshMinutes  int            `json:"refresh_minutes"`
+	MinValidEntries int            `json:"min_valid_entries"`
+	ManualIPs       []string       `json:"manual_ips"`
+	Allowlist       []string       `json:"allowlist"`
+	TrustedProxies  []string       `json:"trusted_proxies"`
+	RecentBlocks    []blockEvent   `json:"recent_blocks"`
+	TopIPs          []topIP        `json:"top_ips"`
 }
 
-func statusHandler(w http.ResponseWriter, r *http.Request) {
-	blocklistMu.RLock()
-	loaded := len(blocklist) > 0
-	upd := lastUpdated
-	blocklistMu.RUnlock()
-
-	manualBlocklistMu.RLock()
-	manualIPs := make([]string, 0, len(manualBlocklist))
-	for ip := range manualBlocklist {
-		manualIPs = append(manualIPs, ip)
-	}
-	manualBlocklistMu.RUnlock()
-
+func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(statusResponse{
-		Loaded:       loaded,
-		IPCount:      ipCount.Load(),
-		LastUpdated:  upd,
-		BlockedCount: blockedCount.Load(),
-		ManualIPs:    manualIPs,
-		BlocklistURL: getBlocklistURL(),
+	json.NewEncoder(w).Encode(v)
+}
+
+// requirePost wraps state-changing handlers: only POST is accepted (never GET, so a plain link
+// or <img> cannot trigger changes).
+func requirePost(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		h(w, r)
+	}
+}
+
+func (e *engine) statusHandler(w http.ResponseWriter, r *http.Request) {
+	cfg := e.config()
+	resp := statusResponse{
+		BlockedCount:    e.blocked.Load(),
+		RefreshMinutes:  cfg.RefreshMinutes,
+		MinValidEntries: cfg.MinValidEntries,
+		ManualIPs:       cfg.ManualBlocklist,
+		Allowlist:       cfg.Allowlist,
+		TrustedProxies:  cfg.TrustedProxies,
+		RecentBlocks:    e.recentBlocks(),
+		TopIPs:          e.topIPs(10),
+		Sources:         []sourceStatus{},
+	}
+	if len(cfg.BlocklistURLs) > 0 {
+		resp.BlocklistURL = cfg.BlocklistURLs[0]
+	}
+	for _, s := range *e.sources.Load() {
+		n := s.set.Load().size()
+		s.mu.Lock()
+		st := sourceStatus{URL: s.url, Count: n, LastUpdated: s.updated, Error: s.lastErr}
+		active := s.active
+		s.mu.Unlock()
+		if active != "" {
+			st.ActiveURL = redactURL(active)
+		}
+		resp.Sources = append(resp.Sources, st)
+		resp.IPCount += int64(n)
+		if n > 0 {
+			resp.Loaded = true
+		}
+		if st.LastUpdated.After(resp.LastUpdated) {
+			resp.LastUpdated = st.LastUpdated
+		}
+	}
+	writeJSON(w, resp)
+}
+
+func (e *engine) refreshHandler(w http.ResponseWriter, r *http.Request) {
+	requirePost(func(w http.ResponseWriter, r *http.Request) {
+		go func() {
+			if err := e.refreshAll(true); err != nil {
+				log.Printf("[datashield] Manual refresh failed: %v", err)
+			}
+		}()
+		writeJSON(w, map[string]string{"status": "refresh_started"})
+	})(w, r)
+}
+
+type settingsRequest struct {
+	BlocklistURLs   []string `json:"blocklist_urls"`
+	RefreshMinutes  int      `json:"refresh_minutes"`
+	MinValidEntries int      `json:"min_valid_entries"`
+	TrustedProxies  []string `json:"trusted_proxies"`
+}
+
+// settingsHandler replaces the sources, refresh interval, minimum list size and trusted proxies.
+// An empty URL list resets to the default Data-Shield list.
+func (e *engine) settingsHandler(w http.ResponseWriter, r *http.Request) {
+	requirePost(func(w http.ResponseWriter, r *http.Request) {
+		var req settingsRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err := dec.Decode(&req); err != nil {
+			http.Error(w, "Bad Request: invalid JSON body", http.StatusBadRequest)
+			return
+		}
+
+		var urls []string
+		for _, u := range req.BlocklistURLs {
+			u = strings.TrimSpace(u)
+			if u == "" {
+				continue
+			}
+			if err := validateURL(u); err != nil {
+				http.Error(w, fmt.Sprintf("Bad Request: %q: %v", clip(u, 80), err), http.StatusBadRequest)
+				return
+			}
+			if !slices.Contains(urls, u) {
+				urls = append(urls, u)
+			}
+		}
+		if len(urls) > maxSources {
+			http.Error(w, fmt.Sprintf("Bad Request: at most %d lists are supported", maxSources), http.StatusBadRequest)
+			return
+		}
+		if req.RefreshMinutes != 0 && (req.RefreshMinutes < minRefreshMinutes || req.RefreshMinutes > maxRefreshMinutes) {
+			http.Error(w, fmt.Sprintf("Bad Request: refresh_minutes must be between %d and %d", minRefreshMinutes, maxRefreshMinutes), http.StatusBadRequest)
+			return
+		}
+		if req.MinValidEntries < 0 {
+			http.Error(w, "Bad Request: min_valid_entries must not be negative", http.StatusBadRequest)
+			return
+		}
+		for _, p := range req.TrustedProxies {
+			if strings.TrimSpace(p) == "" {
+				continue
+			}
+			if _, err := parseEntry(p); err != nil {
+				http.Error(w, fmt.Sprintf("Bad Request: trusted proxy %q: %v", clip(p, 80), err), http.StatusBadRequest)
+				return
+			}
+		}
+
+		newSources, err := e.update(func(c *config) error {
+			c.BlocklistURLs = urls // normalize() restores the default when empty
+			c.RefreshMinutes = req.RefreshMinutes
+			c.MinValidEntries = req.MinValidEntries
+			c.TrustedProxies = req.TrustedProxies
+			return nil
+		})
+		if err != nil {
+			log.Printf("[datashield] Could not save settings: %v", err)
+			http.Error(w, "Internal Server Error: could not save settings", http.StatusInternalServerError)
+			return
+		}
+		e.signalReschedule()
+		if newSources {
+			go func() {
+				if err := e.refreshAll(false); err != nil && !errors.Is(err, errRefreshBusy) {
+					log.Printf("[datashield] Refresh after settings change failed: %v", err)
+				}
+			}()
+		}
+		writeJSON(w, map[string]string{"status": "saved"})
+	})(w, r)
+}
+
+// listHandler adds or removes one IP/CIDR (query parameter "ip") in a user-managed list.
+func (e *engine) listHandler(field func(*config) *[]string, add bool) http.HandlerFunc {
+	return requirePost(func(w http.ResponseWriter, r *http.Request) {
+		raw := strings.TrimSpace(r.URL.Query().Get("ip"))
+		if raw == "" {
+			http.Error(w, "Bad Request: missing ip parameter", http.StatusBadRequest)
+			return
+		}
+		p, err := parseEntry(raw)
+		if err != nil {
+			http.Error(w, "Bad Request: must be a valid IP address or CIDR ("+err.Error()+")", http.StatusBadRequest)
+			return
+		}
+		entry := canonical(p)
+
+		_, err = e.update(func(c *config) error {
+			list := field(c)
+			if add {
+				if len(*list) >= maxListEntries {
+					return fmt.Errorf("list is full (%d entries)", maxListEntries)
+				}
+				if !slices.Contains(*list, entry) {
+					*list = append(*list, entry)
+				}
+			} else {
+				*list = slices.DeleteFunc(*list, func(s string) bool { return s == entry })
+			}
+			sort.Strings(*list)
+			return nil
+		})
+		if err != nil {
+			http.Error(w, "Bad Request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		status := "removed"
+		if add {
+			status = "added"
+		}
+		writeJSON(w, map[string]string{"status": status, "ip": entry})
 	})
-}
-
-func addIPHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	rawIP := r.URL.Query().Get("ip")
-	if rawIP == "" {
-		http.Error(w, "Bad Request: missing ip parameter", http.StatusBadRequest)
-		return
-	}
-	parsed := net.ParseIP(rawIP)
-	if parsed == nil || parsed.To4() == nil {
-		http.Error(w, "Bad Request: must be a valid IPv4 address", http.StatusBadRequest)
-		return
-	}
-	ip := parsed.String()
-	manualBlocklistMu.Lock()
-	manualBlocklist[ip] = struct{}{}
-	manualBlocklistMu.Unlock()
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "added", "ip": ip})
-}
-
-func removeIPHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	rawIP := r.URL.Query().Get("ip")
-	if rawIP == "" {
-		http.Error(w, "Bad Request: missing ip parameter", http.StatusBadRequest)
-		return
-	}
-	parsed := net.ParseIP(rawIP)
-	if parsed == nil {
-		http.Error(w, "Bad Request: invalid IP address", http.StatusBadRequest)
-		return
-	}
-	ip := parsed.String()
-	manualBlocklistMu.Lock()
-	delete(manualBlocklist, ip)
-	manualBlocklistMu.Unlock()
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "removed", "ip": ip})
-}
-
-func setURLHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	u := strings.TrimSpace(r.URL.Query().Get("url"))
-	if u == "" {
-		u = defaultURL
-	}
-	if err := validateURL(u); err != nil {
-		http.Error(w, "Bad Request: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	setBlocklistURL(u)
-	if err := saveConfig(u); err != nil {
-		log.Printf("[datashield] Could not save %s: %v", configFile, err)
-	}
-	go func() {
-		if err := refreshBlocklist(); err != nil {
-			log.Printf("[datashield] Refresh after URL change failed: %v", err)
-		}
-	}()
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"status": "updated", "url": u})
-}
-
-func refreshHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	go func() {
-		if err := refreshBlocklist(); err != nil {
-			log.Printf("[datashield] Manual refresh failed: %v", err)
-		}
-	}()
-	w.Header().Set("Content-Type", "application/json")
-	w.Write([]byte(`{"status":"refresh_started"}`))
 }

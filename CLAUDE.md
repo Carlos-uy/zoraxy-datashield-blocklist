@@ -4,49 +4,57 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Zoraxy plugin that blocks incoming connections whose IP is listed in the [Data-Shield IPv4 Blocklist](https://github.com/duggytuxy/Data-Shield_IPv4_Blocklist) (~100k IPs, updated every 6 hours).
+Zoraxy plugin that blocks incoming connections whose IP is listed in the [Data-Shield IPv4 Blocklist](https://github.com/duggytuxy/Data-Shield_IPv4_Blocklist) (~100k IPs) and any extra user-configured lists.
 
-The plugin integrates with [Zoraxy](https://zoraxy.aroz.org/) using **Dynamic Capture mode**: Zoraxy calls `/sniff` for every request, and the plugin returns accept (block) or skip (allow) based on a fast in-memory hash set lookup.
+The plugin integrates with [Zoraxy](https://zoraxy.aroz.org/) using **Dynamic Capture mode**: Zoraxy calls `/sniff` for every request, and the plugin returns accept (block) or skip (allow) based on a fast in-memory lookup.
 
 ## Build & Test
 
 ```bash
-go build -o datashield-blocklist .          # Build the plugin binary
-./datashield-blocklist -introspect          # Verify plugin metadata JSON
-go vet ./...                                # Lint
+CGO_ENABLED=0 go build -o datashield-blocklist .   # Static build (what CI releases)
+./datashield-blocklist -introspect                 # Verify plugin metadata JSON
+go vet ./...                                       # Lint
+go test -race ./...                                # Tests
 ```
+
+To run locally without Zoraxy (from an empty scratch directory, since it writes config/cache there):
+`./datashield-blocklist -configure='{"port":18181}'`, then use `/ui/api/*` and POST a JSON `DynamicSniffForwardRequest` to `/sniff/`.
 
 To install into Zoraxy, place the compiled binary in Zoraxy's `plugins/datashield-blocklist/` directory.
 
 ## Architecture
 
 ```
-main.go                   # Plugin entry point, HTTP server, blocklist refresh goroutine
-mod/zoraxy_plugin/        # Zoraxy plugin library (copied verbatim from Zoraxy source)
+main.go                   # Plugin spec, wiring, HTTP handlers (sniff, block page, UI API)
+engine.go                 # engine: state, refresh/download, cache, client IP resolution, decision, stats
+ipset.go                  # ipSet (exact addrs + per-prefix-length maps), entry/list parsing, isPrivate
+config.go                 # config.json model, normalization/migration, atomic file writes, URL helpers
 ui/index.html             # Plugin UI (embedded via //go:embed ui)
+mod/zoraxy_plugin/        # Zoraxy plugin library (copied verbatim from Zoraxy source)
 ```
 
 ### How the plugin works
 
-1. On startup: `plugin.ServeAndRecvSpec` handles `-introspect` (prints JSON + exits) or `-configure` (receives port from Zoraxy).
-2. The HTTP server starts on `127.0.0.1:<port>` with three registered groups:
-   - `/sniff/` — Dynamic sniff handler (called by Zoraxy for every request): extracts `RemoteAddr`, skips IPv6 and private IPs, does a `RLock` lookup on both the auto-refreshed blocklist and the manual blocklist, returns `SniffResultAccept` to block or `SniffResultSkip` to pass.
-   - `/block/` — Dynamic capture handler: increments `blockedCount`, writes HTTP 403.
-   - `/ui/` — Embedded web UI with the following JSON API endpoints:
-     - `GET /ui/api/status` — returns `loaded`, `ip_count`, `last_updated`, `blocked_count`, `manual_ips`, `blocklist_url`
-     - `POST /ui/api/refresh` — triggers an async blocklist re-download
-     - `POST /ui/api/set-url?url=<url>` — sets the blocklist URL (empty resets to default), saves it to `config.json`, triggers a refresh
-     - `GET /ui/api/add-ip?ip=<ipv4>` — adds an IPv4 address to the manual blocklist
-     - `GET /ui/api/remove-ip?ip=<ipv4>` — removes an IP from the manual blocklist
-3. A background goroutine refreshes the auto blocklist every 6 hours. On failure, the existing map is preserved.
+1. On startup: `plugin.ServeAndRecvSpec` handles `-introspect` (prints JSON + exits) or `-configure` (receives port from Zoraxy). Only after that is the engine created.
+2. `engine.load()` reads `config.json`, the cached lists in `cache/` and `stats.json` (no network), so protection starts immediately. A background `refreshAll` then downloads lists; `refreshLoop` repeats it every `refresh_minutes`.
+3. The HTTP server runs on `127.0.0.1:<port>` with:
+   - `/sniff/` — `engine.sniffHandler`: resolves the client IP (`clientIP`), skips private ranges and allowlisted IPs, checks the manual list and every source set, records the block, returns `SniffResultAccept` to block or `SniffResultSkip`.
+   - `/block/` — `blockHandler`: writes the 403 page (counting happens in the sniff handler).
+   - `/ui/` — embedded UI plus JSON API (all state-changing endpoints are POST-only):
+     - `GET /ui/api/status` — sources (count/updated/error), settings, manual/allow/trusted lists, counters, recent blocks, top IPs
+     - `POST /ui/api/refresh` — forced full re-download (ignores ETags)
+     - `POST /ui/api/settings` — JSON body `{blocklist_urls, refresh_minutes, min_valid_entries, trusted_proxies}`; empty `blocklist_urls` resets to the default list
+     - `POST /ui/api/add-ip?ip=` / `remove-ip?ip=` — manual blocklist (IP or CIDR)
+     - `POST /ui/api/allow-add?ip=` / `allow-remove?ip=` — allowlist (IP or CIDR)
 
 ### Key design choices
 
-- **Two separate `map[string]struct{}`**: `blocklist` (auto-refreshed from Data-Shield) and `manualBlocklist` (user-managed), each protected by its own `sync.RWMutex`. O(1) IP lookup, `blocklist` pre-allocated with capacity 110000.
-- **`atomic.Int64`** for `blockedCount` and `ipCount`: lock-free counters.
-- Private/loopback/link-local CIDRs are parsed once at `init()` and checked before every blocklist lookup.
-- IPv6 addresses pass through without lookup (the Data-Shield list is IPv4-only).
-- Manual blocklist lives only in memory — it resets on plugin restart.
+- **Lock-free hot path**: sources, manual list, allowlist and trusted proxies are immutable `*ipSet` values behind `atomic.Pointer`; updates build a new set and swap it. Config changes go through `engine.update`, which persists atomically and calls `apply`.
+- **`ipSet`** keeps exact addresses in one map and CIDR prefixes in one map per prefix length (lookup cost = number of distinct prefix lengths). Prefixes broader than /8 (IPv4) or /16 (IPv6) are rejected everywhere (`parseEntry`) so a bad line cannot block/allow/trust everyone.
+- **Per-source isolation**: each URL keeps its own last good `ipSet`, ETag and error; one failing list never drops another. A download must contain at least `min_valid_entries` valid entries to replace the active data. The default URL has official mirrors (`defaultMirrors`) tried in order on failure. Downloads are capped at 32 MiB; URLs are redacted (no query/credentials) in logs and errors.
+- **Real client IP**: forwarding headers (`CF-Connecting-IP`, then `X-Forwarded-For` walked right-to-left skipping trusted hops, then `X-Real-IP`) are honoured only when the direct peer is in `trusted_proxies`.
+- **Private/loopback/link-local/CGNAT** addresses are never blocked; the allowlist wins over every list.
+- Persisted files next to the binary: `config.json` (legacy single `blocklist_url` is migrated), `cache/`, `stats.json`.
 
 ### Zoraxy plugin library
 
@@ -54,4 +62,4 @@ The files in `mod/zoraxy_plugin/` are copied verbatim from `github.com/tobychui/
 
 ### Blocklist source
 
-`defaultURL` in `main.go` (overridable from the UI, saved in `config.json`) points to the full list (`prod_data-shield_ipv4_blocklist.txt`, ~100k IPs) fetched from the GitHub raw URL. Upstream also publishes split lists (`prod_aa-data-shield_ipv4_blocklist.txt` … `prod_ad-…`).
+`defaultURL` in `config.go` points to the full list (`prod_data-shield_ipv4_blocklist.txt`) on GitHub raw. Upstream also publishes split lists (`prod_aa-data-shield_ipv4_blocklist.txt` … `prod_ad-…`) and mirrors on GitLab, Codeberg and Bitbucket.

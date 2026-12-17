@@ -17,7 +17,15 @@ jobs:
         with:
           go-version: '1.24'
 
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test -race ./...
+
       - name: Build binaries
+        env:
+          # Static binaries: no glibc dependency, so they also load inside musl/Alpine-based Zoraxy containers.
+          CGO_ENABLED: "0"
         run: |
           PLUGIN="datashield-blocklist"
           for TARGET in linux/amd64 linux/386 linux/arm linux/arm64 linux/mipsle linux/riscv64 windows/amd64; do

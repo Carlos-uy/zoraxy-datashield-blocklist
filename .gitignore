@@ -25,3 +25,11 @@ go.work.sum
 # env file
 .env
 
+
+# Plugin runtime data (created next to the binary)
+config.json
+config.json.tmp
+stats.json
+stats.json.tmp
+cache/
+datashield-blocklist
