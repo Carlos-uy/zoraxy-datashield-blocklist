@@ -37,7 +37,16 @@ jobs:
             echo "Built $OUTPUT"
           done
 
+      - name: Check tag matches plugin version
+        run: |
+          V=$(./datashield-blocklist_linux_amd64 -introspect | jq -r '"v\(.version_major).\(.version_minor).\(.version_patch)"')
+          if [ "$V" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match the plugin version $V (bump pluginSpec in main.go and run: go test -run TestStoreFiles -update-store .)"
+            exit 1
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          generate_release_notes: true
           files: datashield-blocklist_*

@@ -26,6 +26,21 @@ A [Zoraxy](https://zoraxy.aroz.org/) plugin that blocks incoming connections fro
 
 ## Installation
 
+### From the Zoraxy App Store (recommended)
+
+This fork publishes its own plugin index, so Zoraxy can install and list it like any store plugin:
+
+1. In Zoraxy open **App Store → Settings** (App Store Settings → *Plugin Store Sources*).
+2. Add this source URL and click **Add Source**:
+
+   ```text
+   https://raw.githubusercontent.com/Carlos-uy/zoraxy-datashield-blocklist/refs/heads/main/index.json
+   ```
+
+3. Find **Data-Shield Blocklist** in the App Store and install it, then enable it from the Plugins page.
+
+Zoraxy downloads the binary for its own OS/architecture from the latest GitHub release (linux 386/amd64/arm/arm64/mipsle/riscv64, windows amd64). If you already have the original plugin from the official store installed, remove it first: both use the same plugin ID.
+
 ### Pre-built binary
 
 Download the binary for your platform from the [releases page](https://github.com/Carlos-uy/zoraxy-datashield-blocklist/releases), put it in Zoraxy's `plugins/datashield-blocklist/` directory (make it executable) and restart Zoraxy.
@@ -105,6 +120,14 @@ Example `config.json` (a legacy `blocklist_url` field from older versions is mig
 - Recent blocks and top blocked IPs in the UI; blocked counter survives restarts
 - State-changing API calls are POST-only (`/ui/api/add-ip`, `remove-ip`, `allow-add`, `allow-remove`, `settings`, `refresh`); `/ui/api/set-url` is replaced by `/ui/api/settings`
 - Static (`CGO_ENABLED=0`) release binaries; CI runs `go vet` and `go test -race`
+
+## Releasing a new version
+
+1. Bump `VersionMajor/Minor/Patch` in `pluginSpec` (`main.go`).
+2. Run `go test -run TestStoreFiles -update-store .` to regenerate `.introspect` and `index.json`; commit.
+3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow checks that the tag equals the plugin version, builds the static binaries and publishes them; the App Store source (`index.json`, which points at `releases/latest`) then serves the new version.
+
+`go test` fails if `.introspect` or `index.json` drift from the version in the code.
 
 ## Blocklist source
 
