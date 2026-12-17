@@ -171,10 +171,12 @@
       color: var(--text_color);
       box-sizing: border-box;
     }
-    .test-section > input[type="text"], .test-section > input[type="password"], .var-select { display: block; width: 100%; }
+    .test-section > input[type="text"], .test-section > input[type="password"] { display: block; width: 100%; }
     .row input[type="text"] { flex: 1; min-width: 12rem; }
     .test-section input[type="text"]:focus, .test-section input[type="password"]:focus, .var-select:focus { border-color: var(--theme_highlight); }
-    .var-select { margin-top: .35rem; font-size: .8rem; padding: .35rem .6rem; color: var(--text_color_secondary); }
+    .label-row { display: flex; justify-content: space-between; align-items: flex-end; gap: .75rem; flex-wrap: wrap; margin: .9rem 0 .35rem; }
+    .label-row .field-label { margin: 0; }
+    .var-select { font-size: .78rem; padding: .25rem .5rem; width: 13rem; max-width: 100%; color: var(--text_color_secondary); }
     .check-row { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; font-size: .9rem; }
     .host-ips { font-size: .75rem; color: var(--text_color_secondary); margin-left: .5rem; }
     .scroll-box { max-height: 29rem; overflow-y: auto; }
@@ -292,21 +294,17 @@
     <div id="ntfy-token-state" class="hint"></div>
 
     <h3 class="sub-h">Message texts (optional)</h3>
-    <div class="hint">Leave a field empty to use the default (the grey example shows how the variables are written; the default message leaves out the error part when there is none). Use the "Insert variable" menu under each field to add a variable where the cursor is.</div>
+    <div class="hint">Leave a field empty to use the default (the grey example shows how the variables are written; the default message leaves out the error part when there is none). Use the "Insert variable" menu at the top right of each field to add a variable where the cursor is.</div>
     <div id="alert-vars-help" class="hint"></div>
     <div class="hint">Plain text; accents and emoji are fine.</div>
-    <label class="field-label" for="alert-title">Title when a list is out of date</label>
+    <div class="label-row"><label class="field-label" for="alert-title">Title when a list is out of date</label><select class="var-select" data-target="alert-title" data-scope="alert" title="Insert a variable at the cursor"></select></div>
     <input type="text" id="alert-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list out of date" data-alert="1" />
-    <select class="var-select" data-target="alert-title" data-scope="alert"></select>
-    <label class="field-label" for="alert-text">Message when a list is out of date</label>
+    <div class="label-row"><label class="field-label" for="alert-text">Message when a list is out of date</label><select class="var-select" data-target="alert-text" data-scope="alert" title="Insert a variable at the cursor"></select></div>
     <textarea id="alert-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: no successful update for {{AGE}} (last error: {{ERROR}})" data-alert="1"></textarea>
-    <select class="var-select" data-target="alert-text" data-scope="alert"></select>
-    <label class="field-label" for="recover-title">Title when a list recovers</label>
+    <div class="label-row"><label class="field-label" for="recover-title">Title when a list recovers</label><select class="var-select" data-target="recover-title" data-scope="recover" title="Insert a variable at the cursor"></select></div>
     <input type="text" id="recover-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list recovered" data-alert="1" />
-    <select class="var-select" data-target="recover-title" data-scope="recover"></select>
-    <label class="field-label" for="recover-text">Message when a list recovers</label>
+    <div class="label-row"><label class="field-label" for="recover-text">Message when a list recovers</label><select class="var-select" data-target="recover-text" data-scope="recover" title="Insert a variable at the cursor"></select></div>
     <textarea id="recover-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: updating again" data-alert="1"></textarea>
-    <select class="var-select" data-target="recover-text" data-scope="recover"></select>
     <div class="row">
       <button data-act="save-settings">Save</button>
       <button type="button" class="btn-secondary" data-act="ntfy-test">Send test messages (uses saved settings)</button>
