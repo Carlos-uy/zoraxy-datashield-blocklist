@@ -431,3 +431,45 @@ func TestSettingsCustomTextsPersist(t *testing.T) {
 		t.Fatal("empty string must reset only that text to the default")
 	}
 }
+
+// Guards the "single source of truth" for alert variables: every declared variable must be
+// substituted and must receive a non-empty value in the scopes where it is offered.
+func TestAlertVarsDeclaredAndSubstituted(t *testing.T) {
+	info := staleInfo{List: "L", Age: 90 * time.Minute, Err: "E"}
+	av, rv := alertValues(info), recoverValues("L")
+	var all []string
+	for _, v := range alertVars {
+		if v.Name == "" || v.Desc == "" || (!v.Alert && !v.Recover) {
+			t.Fatalf("incomplete variable declaration: %+v", v)
+		}
+		if v.Alert && av[v.Name] == "" {
+			t.Errorf("%s is offered for alerts but alertValues gives no value", v.Name)
+		}
+		if v.Recover && rv[v.Name] == "" {
+			t.Errorf("%s is offered for recoveries but recoverValues gives no value", v.Name)
+		}
+		all = append(all, "{{"+v.Name+"}}")
+	}
+	if out := renderAlertText(strings.Join(all, " "), av); strings.Contains(out, "{{") {
+		t.Fatalf("unsubstituted variable left: %q", out)
+	}
+	for name := range av {
+		found := false
+		for _, v := range alertVars {
+			found = found || v.Name == name
+		}
+		if !found {
+			t.Errorf("alertValues returns %s which is not declared in alertVars", name)
+		}
+	}
+}
+
+func TestStatusExposesAlertVars(t *testing.T) {
+	e := newTestEngine(t)
+	rr := httptest.NewRecorder()
+	e.statusHandler(rr, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	var st statusResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &st); err != nil || len(st.AlertVars) != len(alertVars) || st.AlertVars[0].Name != "LIST" {
+		t.Fatalf("alert_vars = %+v (%v)", st.AlertVars, err)
+	}
+}

@@ -36,7 +36,7 @@ var pluginSpec = plugin.IntroSpect{
 	Type:                  plugin.PluginType_Router,
 	VersionMajor:          1,
 	VersionMinor:          9,
-	VersionPatch:          2,
+	VersionPatch:          3,
 	DynamicCaptureSniff:   "/sniff",
 	DynamicCaptureIngress: "/block",
 	UIPath:                "/ui",
@@ -143,6 +143,7 @@ type statusResponse struct {
 	AlertNtfy       bool           `json:"alert_ntfy"`
 	NtfyURL         string         `json:"ntfy_url"`
 	NtfyTokenSet    bool           `json:"ntfy_token_set"`
+	AlertVars       []alertVar     `json:"alert_vars"`
 	AlertTitle      string         `json:"alert_title"`
 	AlertText       string         `json:"alert_text"`
 	RecoverTitle    string         `json:"recover_title"`
@@ -181,6 +182,7 @@ func (e *engine) statusHandler(w http.ResponseWriter, r *http.Request) {
 		AlertNtfy:       cfg.AlertNtfy,
 		NtfyURL:         cfg.NtfyURL,
 		NtfyTokenSet:    cfg.NtfyToken != "",
+		AlertVars:       alertVars,
 		AlertTitle:      cfg.AlertTitle,
 		AlertText:       cfg.AlertText,
 		RecoverTitle:    cfg.RecoverTitle,

@@ -49,10 +49,39 @@ func fmtAge(d time.Duration) string {
 	return fmt.Sprintf("%dm", int(d.Minutes()))
 }
 
-// renderAlertText fills {{LIST}}, {{AGE}} and {{ERROR}} in a user-written alert text.
-// The result is plain text (it goes to ntfy, not to a web page).
-func renderAlertText(tpl string, list, age, errText string) string {
-	return strings.NewReplacer("{{LIST}}", list, "{{AGE}}", age, "{{ERROR}}", errText).Replace(tpl)
+// alertVar is a variable users can put in the alert texts as {{NAME}}. This list is the single
+// source of truth: the UI reads it from /api/status to build its "Insert variable" menus and
+// help text, and renderAlertText substitutes exactly these names. To add a variable, add it
+// here and return its value from alertValues and/or recoverValues (a test enforces this).
+type alertVar struct {
+	Name    string `json:"name"`
+	Desc    string `json:"desc"`
+	Alert   bool   `json:"alert"`   // usable in the "out of date" title and message
+	Recover bool   `json:"recover"` // usable in the "recovered" title and message
+}
+
+var alertVars = []alertVar{
+	{Name: "LIST", Desc: "address of the list, without credentials", Alert: true, Recover: true},
+	{Name: "AGE", Desc: "time without a successful update, for example 25h 3m", Alert: true},
+	{Name: "ERROR", Desc: "last error of the list (may be empty)", Alert: true},
+}
+
+func alertValues(info staleInfo) map[string]string {
+	return map[string]string{"LIST": info.List, "AGE": fmtAge(info.Age), "ERROR": info.Err}
+}
+
+func recoverValues(list string) map[string]string {
+	return map[string]string{"LIST": list}
+}
+
+// renderAlertText replaces every declared {{NAME}} in a user-written alert text; names without a
+// value become empty. The result is plain text (it goes to ntfy, not to a web page).
+func renderAlertText(tpl string, vals map[string]string) string {
+	pairs := make([]string, 0, 2*len(alertVars))
+	for _, v := range alertVars {
+		pairs = append(pairs, "{{"+v.Name+"}}", vals[v.Name])
+	}
+	return strings.NewReplacer(pairs...).Replace(tpl)
 }
 
 // clipRunes shortens s to at most n runes without splitting a UTF-8 sequence.
@@ -159,27 +188,29 @@ func (e *engine) checkAlerts(now time.Time) {
 // alertTexts returns the ntfy title and text for a stale list: the user's texts when set,
 // otherwise the defaults.
 func alertTexts(cfg config, info staleInfo) (title, text string) {
+	vals := alertValues(info)
 	title = defaultAlertTitle
 	if cfg.AlertTitle != "" {
-		title = renderAlertText(cfg.AlertTitle, info.List, fmtAge(info.Age), info.Err)
+		title = renderAlertText(cfg.AlertTitle, vals)
 	}
 	text = info.Msg
 	if cfg.AlertText != "" {
-		text = renderAlertText(cfg.AlertText, info.List, fmtAge(info.Age), info.Err)
+		text = renderAlertText(cfg.AlertText, vals)
 	}
 	return title, text
 }
 
 func recoverTexts(cfg config, list string) (title, text string) {
+	vals := recoverValues(list)
 	title = defaultRecoverTitle
 	if cfg.RecoverTitle != "" {
-		title = renderAlertText(cfg.RecoverTitle, list, "", "")
+		title = renderAlertText(cfg.RecoverTitle, vals)
 	}
 	tpl := defaultRecoverText
 	if cfg.RecoverText != "" {
 		tpl = cfg.RecoverText
 	}
-	return title, renderAlertText(tpl, list, "", "")
+	return title, renderAlertText(tpl, vals)
 }
 
 // notify writes the log line (banner channel, always the default sentence) and sends the

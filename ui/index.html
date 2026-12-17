@@ -161,6 +161,7 @@
     body.darkTheme .alert-banner { background: #3a1a1a; color: #fed7d7; border-color: #7b2d2d; }
     .alert-banner ul { margin: .35rem 0 0 1.1rem; padding: 0; }
     .sub-h { font-size: .9rem; margin: 1.25rem 0 .25rem; }
+    .var-select { margin-top: .35rem; max-width: 100%; font-size: .8rem; }
     .check-row { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; font-size: .9rem; }
     .host-ips { font-size: .75rem; color: var(--text_color_secondary); margin-left: .5rem; }
     .scroll-box { max-height: 29rem; overflow-y: auto; }
@@ -278,15 +279,21 @@
     <div id="ntfy-token-state" class="hint"></div>
 
     <h3 class="sub-h">Message texts (optional)</h3>
-    <div class="hint">Leave a field empty to use the default (the grey example shows how the variables are written; the default message leaves out the error part when there is none). Placeholders: <code>{{LIST}}</code> (list URL without credentials), <code>{{AGE}}</code> (time without a successful update) and <code>{{ERROR}}</code> (last error, may be empty). Plain text; accents and emoji are fine.</div>
+    <div class="hint">Leave a field empty to use the default (the grey example shows how the variables are written; the default message leaves out the error part when there is none). Use the "Insert variable" menu under each field to add a variable where the cursor is.</div>
+    <div id="alert-vars-help" class="hint"></div>
+    <div class="hint">Plain text; accents and emoji are fine.</div>
     <label class="field-label" for="alert-title">Title when a list is out of date</label>
     <input type="text" id="alert-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list out of date" data-alert="1" />
+    <select class="var-select" data-target="alert-title" data-scope="alert"></select>
     <label class="field-label" for="alert-text">Message when a list is out of date</label>
     <textarea id="alert-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: no successful update for {{AGE}} (last error: {{ERROR}})" data-alert="1"></textarea>
+    <select class="var-select" data-target="alert-text" data-scope="alert"></select>
     <label class="field-label" for="recover-title">Title when a list recovers</label>
     <input type="text" id="recover-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list recovered" data-alert="1" />
+    <select class="var-select" data-target="recover-title" data-scope="recover"></select>
     <label class="field-label" for="recover-text">Message when a list recovers</label>
     <textarea id="recover-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: updating again" data-alert="1"></textarea>
+    <select class="var-select" data-target="recover-text" data-scope="recover"></select>
     <div class="row">
       <button data-act="save-settings">Save</button>
       <button type="button" class="btn-secondary" data-act="ntfy-test">Send test messages (uses saved settings)</button>
@@ -389,6 +396,39 @@
     }
 
     let lastStatus = null;
+    let varMenusKey = '';
+
+    // Variable menus and help text come from the server (alert_vars), so new variables appear
+    // here without touching this file.
+    function buildVarMenus(vars) {
+      const key = JSON.stringify(vars);
+      if (key === varMenusKey) return;
+      varMenusKey = key;
+      $('alert-vars-help').innerHTML = 'Variables: ' + vars.map(v =>
+        '<code>{{' + esc(v.name) + '}}</code> ' + esc(v.desc)).join('; ') + '.';
+      document.querySelectorAll('.var-select').forEach(sel => {
+        const scope = sel.dataset.scope;
+        sel.innerHTML = '<option value="">Insert variable…</option>' + vars
+          .filter(v => v[scope])
+          .map(v => '<option value="' + esc(v.name) + '">{{' + esc(v.name) + '}} — ' + esc(v.desc) + '</option>').join('');
+      });
+    }
+
+    function insertVariable(sel) {
+      if (!sel.value) return;
+      const el = $(sel.dataset.target);
+      const tag = '{{' + sel.value + '}}';
+      const start = el.selectionStart == null ? el.value.length : el.selectionStart;
+      const end = el.selectionEnd == null ? start : el.selectionEnd;
+      let val = el.value.slice(0, start) + tag + el.value.slice(end);
+      if (el.maxLength > 0) val = val.slice(0, el.maxLength);
+      el.value = val;
+      el.dataset.dirty = '1';
+      el.focus();
+      const pos = Math.min(start + tag.length, val.length);
+      el.setSelectionRange(pos, pos);
+      sel.selectedIndex = 0;
+    }
 
     function render(d) {
       lastStatus = d;
@@ -433,6 +473,7 @@
         const el = $(id);
         if (document.activeElement !== el && !el.dataset.dirty) el.checked = !!v;
       });
+      buildVarMenus(d.alert_vars || []);
       setIfIdle('ntfy-url', d.ntfy_url || '');
       setIfIdle('alert-title', d.alert_title || '');
       setIfIdle('alert-text', d.alert_text || '');
@@ -597,6 +638,9 @@
       'allow-remove': listAction('api/allow-remove')
     };
 
+    document.addEventListener('change', e => {
+      if (e.target.classList && e.target.classList.contains('var-select')) insertVariable(e.target);
+    });
     document.addEventListener('click', e => {
       const el = e.target.closest('[data-act]');
       if (el && actions[el.dataset.act]) actions[el.dataset.act](el.dataset.ip);
