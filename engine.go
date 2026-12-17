@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,8 +25,9 @@ import (
 const (
 	userAgent    = "zoraxy-datashield-blocklist"
 	maxListBytes = 32 << 20 // refuse list downloads larger than 32 MiB
-	maxRecent    = 50       // recent block events kept in memory
+	maxRecent    = 100      // recent block events kept (and persisted)
 	maxTopIPs    = 2000     // distinct IPs tracked for the "top blocked" view
+	maxSavedTop  = 500      // top IPs persisted in stats.json
 	statsFile    = "stats.json"
 )
 
@@ -120,11 +120,22 @@ func (e *engine) load() {
 	e.cfgMu.Unlock()
 
 	if data, err := os.ReadFile(e.path(statsFile)); err == nil {
-		var st struct {
-			BlockedTotal int64 `json:"blocked_total"`
-		}
-		if json.Unmarshal(data, &st) == nil && st.BlockedTotal > 0 {
-			e.blocked.Store(st.BlockedTotal)
+		var st statsData
+		if json.Unmarshal(data, &st) == nil {
+			if st.BlockedTotal > 0 {
+				e.blocked.Store(st.BlockedTotal)
+			}
+			if len(st.Recent) > maxRecent {
+				st.Recent = st.Recent[len(st.Recent)-maxRecent:]
+			}
+			e.statsMu.Lock()
+			e.recent = st.Recent
+			for k, c := range st.Top {
+				if a, err := netip.ParseAddr(k); err == nil && c > 0 && len(e.top) < maxTopIPs {
+					e.top[a.Unmap()] = c
+				}
+			}
+			e.statsMu.Unlock()
 		}
 	}
 }
@@ -365,7 +376,14 @@ func (e *engine) clientIP(remoteAddr string, h http.Header) (netip.Addr, bool) {
 	if trusted.size() == 0 || !trusted.contains(remote) {
 		return remote, true
 	}
+	if a, ok := forwardedIP(h, trusted); ok {
+		return a, true
+	}
+	return remote, true
+}
 
+// forwardedIP extracts the client address from proxy headers. ok is false when none is usable.
+func forwardedIP(h http.Header, trusted *ipSet) (netip.Addr, bool) {
 	if v := strings.TrimSpace(h.Get("CF-Connecting-IP")); v != "" {
 		if a, err := netip.ParseAddr(v); err == nil {
 			return a.Unmap().WithZone(""), true
@@ -378,7 +396,7 @@ func (e *engine) clientIP(remoteAddr string, h http.Header) (netip.Addr, bool) {
 		for i := len(hops) - 1; i >= 0; i-- {
 			a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
 			if err != nil {
-				return remote, true
+				return netip.Addr{}, false
 			}
 			a = a.Unmap().WithZone("")
 			if !trusted.contains(a) {
@@ -391,7 +409,7 @@ func (e *engine) clientIP(remoteAddr string, h http.Header) (netip.Addr, bool) {
 			return a.Unmap().WithZone(""), true
 		}
 	}
-	return remote, true
+	return netip.Addr{}, false
 }
 
 // evaluate decides whether a request must be blocked. reason is "manual" or "list" when blocked.
@@ -470,12 +488,30 @@ func (e *engine) topIPs(n int) []topIP {
 	return all
 }
 
+// statsData is the content of stats.json. It is written at most once a minute and only when
+// something was blocked, so it adds almost no disk activity.
+type statsData struct {
+	BlockedTotal int64            `json:"blocked_total"`
+	Recent       []blockEvent     `json:"recent,omitempty"`
+	Top          map[string]int64 `json:"top,omitempty"`
+}
+
 func (e *engine) saveStats() {
 	if !e.statsDirty.Swap(false) {
 		return
 	}
-	data := []byte(`{"blocked_total":` + strconv.FormatInt(e.blocked.Load(), 10) + "}\n")
-	if err := writeFileAtomic(e.path(statsFile), data, 0o644); err != nil {
+	st := statsData{BlockedTotal: e.blocked.Load(), Top: map[string]int64{}}
+	e.statsMu.Lock()
+	st.Recent = append([]blockEvent(nil), e.recent...)
+	e.statsMu.Unlock()
+	for _, t := range e.topIPs(maxSavedTop) {
+		st.Top[t.IP] = t.Count
+	}
+	data, err := json.Marshal(st)
+	if err == nil {
+		err = writeFileAtomic(e.path(statsFile), append(data, '\n'), 0o644)
+	}
+	if err != nil {
 		e.statsDirty.Store(true)
 		log.Printf("[datashield] Could not save %s: %v", statsFile, err)
 	}

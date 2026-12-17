@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -37,6 +38,7 @@ const builtinBlockPage = `<!DOCTYPE html>
 <body>
   <h1>403 Forbidden</h1>
   <p>Your IP address has been identified as a threat by the Data-Shield security filter and access has been denied.</p>
+  <p><small>IP: {{IP}} &middot; {{TIME}}</small></p>
 </body>
 </html>`
 
@@ -188,7 +190,21 @@ func (e *engine) blockHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusForbidden)
-	w.Write(e.page.get())
+	ip := "-"
+	if a, ok := forwardedIP(r.Header, e.trusted.Load()); ok {
+		ip = a.String()
+	}
+	w.Write(renderBlockPage(e.page.get(), ip, r.Host, time.Now()))
+}
+
+// renderBlockPage fills the placeholders {{IP}}, {{HOST}} and {{TIME}} (UTC) of a block page.
+// Values are HTML-escaped; pages without placeholders are served unchanged.
+func renderBlockPage(page []byte, ip, host string, t time.Time) []byte {
+	return []byte(strings.NewReplacer(
+		"{{IP}}", html.EscapeString(ip),
+		"{{HOST}}", html.EscapeString(clip(host, 120)),
+		"{{TIME}}", t.UTC().Format("2006-01-02 15:04:05 UTC"),
+	).Replace(string(page)))
 }
 
 // blockPageHandler (GET) previews the page currently in use, or with ?default=1 downloads the
@@ -208,5 +224,5 @@ func (e *engine) blockPageHandler(w http.ResponseWriter, r *http.Request) {
 	// Previews run sandboxed: scripts in a custom page cannot touch the plugin UI.
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	e.page.status()
-	w.Write(e.page.get())
+	w.Write(renderBlockPage(e.page.get(), "203.0.113.10", "example.com", time.Now()))
 }

@@ -257,6 +257,15 @@
     </div>
   </div>
 
+  <div class="test-section">
+    <h2>Check an IP</h2>
+    <div class="row">
+      <input type="text" id="check-input" spellcheck="false" placeholder="203.0.113.10" />
+      <button data-act="check-ip">Check</button>
+    </div>
+    <div id="check-result" class="hint"></div>
+  </div>
+
   <div class="two-col">
     <div class="test-section">
       <h2>Allowlist (never blocked)</h2>
@@ -445,6 +454,21 @@
       },
       'save-settings': () => saveSettings(lines('urls-input')),
       'reset-urls': () => { $('urls-input').value = ''; saveSettings([]); },
+      'check-ip': async () => {
+        const out = $('check-result'), ip = $('check-input').value.trim();
+        if (!ip) return;
+        try {
+          const d = await (await fetch('api/check-ip?ip=' + encodeURIComponent(ip))).json();
+          if (!d.valid) { out.textContent = 'Not a valid IP address.'; return; }
+          const parts = [];
+          if (d.private) parts.push('private/local range (never blocked)');
+          if (d.allowlisted) parts.push('in the allowlist (never blocked)');
+          if (d.manual) parts.push('in the manual blocklist');
+          (d.lists || []).forEach(u => parts.push('in list ' + u));
+          out.textContent = d.ip + ': ' + (d.blocked ? 'WOULD BE BLOCKED' : 'not blocked') +
+            (parts.length ? ' - ' + parts.join('; ') : ' - not in any list');
+        } catch (err) { out.textContent = 'Check failed: ' + err.message; }
+      },
       'bp-preview': () => {
         $('bp-panel').style.display = 'block'; $('bp-tpl').style.display = 'none';
         const f = $('bp-frame'); f.style.display = 'block'; f.src = 'api/block-page?t=' + Date.now();
@@ -473,7 +497,7 @@
     });
     ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input'].forEach(id =>
       $(id).addEventListener('input', e => { e.target.dataset.dirty = '1'; }));
-    [['ip-input', 'manual-add'], ['allow-input', 'allow-add']].forEach(([id, act]) =>
+    [['ip-input', 'manual-add'], ['allow-input', 'allow-add'], ['check-input', 'check-ip']].forEach(([id, act]) =>
       $(id).addEventListener('keydown', e => { if (e.key === 'Enter') actions[act](); }));
 
     load();

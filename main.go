@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"slices"
@@ -33,8 +34,8 @@ var pluginSpec = plugin.IntroSpect{
 	URL:                   "https://github.com/Carlos-uy/zoraxy-datashield-blocklist",
 	Type:                  plugin.PluginType_Router,
 	VersionMajor:          1,
-	VersionMinor:          6,
-	VersionPatch: 2,
+	VersionMinor:          7,
+	VersionPatch:          0,
 	DynamicCaptureSniff:   "/sniff",
 	DynamicCaptureIngress: "/block",
 	UIPath:                "/ui",
@@ -82,6 +83,7 @@ func main() {
 	}, mux)
 	uiRouter.HandleFunc("/api/status", e.statusHandler, mux)
 	uiRouter.HandleFunc("/api/refresh", e.refreshHandler, mux)
+	uiRouter.HandleFunc("/api/check-ip", e.checkIPHandler, mux)
 	uiRouter.HandleFunc("/api/block-page", e.blockPageHandler, mux)
 	uiRouter.HandleFunc("/api/settings", e.settingsHandler, mux)
 	uiRouter.HandleFunc("/api/add-ip", e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, true), mux)
@@ -189,6 +191,43 @@ func (e *engine) statusHandler(w http.ResponseWriter, r *http.Request) {
 			resp.LastUpdated = st.LastUpdated
 		}
 	}
+	writeJSON(w, resp)
+}
+
+type checkResponse struct {
+	IP          string   `json:"ip"`
+	Valid       bool     `json:"valid"`
+	Private     bool     `json:"private"`
+	Allowlisted bool     `json:"allowlisted"`
+	Manual      bool     `json:"manual"`
+	Lists       []string `json:"lists"`
+	Blocked     bool     `json:"blocked"`
+}
+
+// checkIPHandler (GET, read-only) tells where an address stands: private, allowlisted, in the
+// manual list or in which downloaded lists, and whether it would be blocked.
+func (e *engine) checkIPHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	resp := checkResponse{Lists: []string{}}
+	ip, err := netip.ParseAddr(strings.TrimSpace(r.URL.Query().Get("ip")))
+	if err != nil || ip.Zone() != "" {
+		writeJSON(w, resp)
+		return
+	}
+	ip = ip.Unmap()
+	resp.Valid, resp.IP = true, ip.String()
+	resp.Private = isPrivate(ip)
+	resp.Allowlisted = e.allow.Load().contains(ip)
+	resp.Manual = e.manual.Load().contains(ip)
+	for _, s := range *e.sources.Load() {
+		if s.set.Load().contains(ip) {
+			resp.Lists = append(resp.Lists, redactURL(s.url))
+		}
+	}
+	resp.Blocked = !resp.Private && !resp.Allowlisted && (resp.Manual || len(resp.Lists) > 0)
 	writeJSON(w, resp)
 }
 

@@ -112,7 +112,7 @@ When a blocked IP connects, Zoraxy routes the request through this plugin's capt
 |------|---------|
 | `config.json` | Settings, allowlist, manual blocklist, trusted proxies |
 | `cache/` | Last good copy of every downloaded list |
-| `stats.json` | Total blocked-request counter |
+| `stats.json` | Blocked total, last 100 blocks and top IPs (written at most once a minute, only when something was blocked) |
 | `block.html` | Optional custom block page (you create it) |
 
 Example `config.json` (a legacy `blocklist_url` field from older versions is migrated automatically):
@@ -142,7 +142,9 @@ Example `config.json` (a legacy `blocklist_url` field from older versions is mig
 - Configurable refresh interval (default 2 h instead of 6 h) and minimum list size
 - Allowlist, trusted proxies / real client IP resolution
 - Manual blocklist is now persistent
-- Recent blocks and top blocked IPs in the UI; blocked counter survives restarts
+- Recent blocks (last 100) and top blocked IPs in the UI; counter, recent blocks and ranking survive restarts
+- "Check an IP" tool in the UI: shows whether an address is private, allowlisted, in the manual list or in which list
+- Block page placeholders `{{IP}}`, `{{HOST}}` and `{{TIME}}` (HTML-escaped; the preview shows sample values)
 - State-changing API calls are POST-only (`/ui/api/add-ip`, `remove-ip`, `allow-add`, `allow-remove`, `settings`, `refresh`); `/ui/api/set-url` is replaced by `/ui/api/settings`
 - Static (`CGO_ENABLED=0`) release binaries; CI runs `go vet` and `go test -race`
 

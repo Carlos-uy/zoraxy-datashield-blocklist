@@ -27,7 +27,7 @@ func TestBlockPageBuiltinByDefault(t *testing.T) {
 	t.Setenv(blockPageEnv, "")
 	e := newTestEngine(t)
 	code, body := serveBlock(e)
-	if code != http.StatusForbidden || body != builtinBlockPage {
+	if code != http.StatusForbidden || !isBuiltinPage(body) {
 		t.Fatalf("got %d / %q, want 403 with the built-in page", code, body)
 	}
 	if st := e.page.status(); st.Source != "built-in" || st.Error != "" {
@@ -54,7 +54,7 @@ func TestBlockPageDefaultFileAndLiveEdit(t *testing.T) {
 	}
 
 	os.Remove(p) // deleting the file falls back silently to the built-in page
-	if _, body := serveBlock(e); body != builtinBlockPage {
+	if _, body := serveBlock(e); !isBuiltinPage(body) {
 		t.Fatalf("expected built-in page after removing block.html, got %q", body)
 	}
 	if st := e.page.status(); st.Error != "" {
@@ -114,7 +114,7 @@ func TestBlockPageBadFilesFallBackAndReportError(t *testing.T) {
 	for name, file := range map[string]string{"missing": "nope.html", "empty": "empty.html", "too big": "huge.html", "directory": "dir.html"} {
 		setFile(file)
 		code, body := serveBlock(e)
-		if code != http.StatusForbidden || body != builtinBlockPage {
+		if code != http.StatusForbidden || !isBuiltinPage(body) {
 			t.Errorf("%s: must still answer 403 with the built-in page, got %d %q", name, code, clip(body, 40))
 		}
 		if st := e.page.status(); st.Source != "built-in" || st.Error == "" {
@@ -195,7 +195,12 @@ func TestSettingsChangeAppliesToBlockPageImmediately(t *testing.T) {
 	post(`{"block_page_file":""}`)
 	rec = httptest.NewRecorder()
 	e.blockHandler(rec, httptest.NewRequest(http.MethodGet, "/block/", nil))
-	if rec.Body.String() != builtinBlockPage {
+	if !isBuiltinPage(rec.Body.String()) {
 		t.Fatalf("cleared setting not applied immediately: %q", rec.Body.String())
 	}
+}
+
+// isBuiltinPage reports whether body is the built-in page after placeholder substitution.
+func isBuiltinPage(body string) bool {
+	return strings.Contains(body, "identified as a threat by the Data-Shield security filter")
 }
