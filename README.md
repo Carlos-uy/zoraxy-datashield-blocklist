@@ -15,6 +15,7 @@ A [Zoraxy](https://zoraxy.aroz.org/) plugin that blocks incoming connections fro
 - **Conditional downloads** (`ETag`) and a configurable refresh interval (default every 2 hours, minimum 15 minutes)
 - **Allowlist** (IPs/CIDR that are never blocked) and **persistent manual blocklist**
 - **Trusted proxies**: real client IP from `CF-Connecting-IP` / `X-Forwarded-For` / `X-Real-IP`, honoured only when the request comes from a proxy you list
+- **Custom 403 page**: drop a `block.html` next to the plugin (or point to any `.html` file from the UI, `config.json` or an environment variable); edits apply without a restart
 - Live stats: entries loaded, last update per list, total blocked requests (persisted), recent blocks, top blocked IPs
 - Private/loopback/link-local/CGNAT addresses are never blocked
 - Static binaries (no glibc), so it also loads inside Alpine/musl-based Zoraxy containers
@@ -77,6 +78,24 @@ If Zoraxy does not see the real client IP (it sees your proxy's address instead)
 
 Both take effect immediately and survive restarts.
 
+### Custom block page
+
+By default blocked visitors get a small built-in 403 page. To replace it:
+
+- **Simplest**: put a file named `block.html` in the plugin folder (next to the binary). It is used automatically.
+- **From the UI**: *Block page* section → enter a path (relative to the plugin folder, or absolute) → Save. The same field is `block_page_file` in `config.json`.
+- **From the environment**: `DATASHIELD_BLOCK_PAGE=/path/to/page.html`. The variable is read from Zoraxy's environment (plugins inherit it), e.g. the `environment:` section of a Docker container, so the path must exist where Zoraxy runs. When set it takes priority over the UI/config value.
+
+Precedence: environment variable → `block_page_file` → `block.html` → built-in page.
+
+Notes:
+
+- The file must be a single self-contained `.html`/`.htm` of at most 1 MiB: put CSS inline and embed images as `data:` URIs, because blocked visitors cannot load other files from the plugin.
+- Changes to the file are picked up within a few seconds; changing the setting applies immediately.
+- If a configured file is missing, empty, too large or unreadable, the built-in page is served (never an empty response) and the problem is shown in the UI and logged once.
+- The response status is always `403 Forbidden`. The page is served as-is (no template placeholders).
+- The UI can preview the page in use (opened sandboxed) and download the built-in page as a starting template.
+
 ### What gets blocked
 
 When a blocked IP connects, Zoraxy routes the request through this plugin's capture handler, which returns a `403 Forbidden` response before the request reaches any proxied backend.
@@ -94,6 +113,7 @@ When a blocked IP connects, Zoraxy routes the request through this plugin's capt
 | `config.json` | Settings, allowlist, manual blocklist, trusted proxies |
 | `cache/` | Last good copy of every downloaded list |
 | `stats.json` | Total blocked-request counter |
+| `block.html` | Optional custom block page (you create it) |
 
 Example `config.json` (a legacy `blocklist_url` field from older versions is migrated automatically):
 
@@ -106,9 +126,14 @@ Example `config.json` (a legacy `blocklist_url` field from older versions is mig
   "min_valid_entries": 1000,
   "trusted_proxies": [],
   "allowlist": [],
-  "manual_blocklist": []
+  "manual_blocklist": [],
+  "block_page_file": ""
 }
 ```
+
+## What's new in 1.6
+
+- Customisable block page (`block.html`, UI field, `DATASHIELD_BLOCK_PAGE`) with live reload, preview and downloadable template
 
 ## What's new in 1.5
 

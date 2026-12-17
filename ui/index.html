@@ -230,6 +230,21 @@
     <div class="row"><button data-act="save-settings">Save</button></div>
   </div>
 
+  <div class="test-section">
+    <h2>Block page</h2>
+    <label class="field-label" for="block-page-input">Custom 403 page (.html file, relative to the plugin folder or absolute)</label>
+    <div class="add-row">
+      <input type="text" id="block-page-input" spellcheck="false" placeholder="block.html" />
+      <button data-act="save-settings">Save</button>
+    </div>
+    <div id="block-page-status" class="hint"></div>
+    <div class="hint">Leave empty to use <code>block.html</code> next to the plugin if it exists, otherwise the built-in page. Edits to the file are picked up within a few seconds. The environment variable <code>DATASHIELD_BLOCK_PAGE</code>, when set on Zoraxy, takes priority over this field.</div>
+    <div class="row">
+      <a href="api/block-page" target="_blank" rel="noopener"><button type="button" class="btn-secondary">Preview current page</button></a>
+      <a href="api/block-page?default=1"><button type="button" class="btn-secondary">Download default template</button></a>
+    </div>
+  </div>
+
   <div class="two-col">
     <div class="test-section">
       <h2>Allowlist (never blocked)</h2>
@@ -324,6 +339,8 @@
       setIfIdle('refresh-input', d.refresh_minutes);
       setIfIdle('min-input', d.min_valid_entries);
       setIfIdle('proxies-input', (d.trusted_proxies || []).join('\n'));
+      setIfIdle('block-page-input', d.block_page_file || '');
+      renderBlockPage(d);
 
       const rows = (d.sources || []).map(s => {
         const status = s.error
@@ -346,6 +363,22 @@
         : '<li><span class="empty-note">Nothing yet.</span></li>';
     }
 
+    function renderBlockPage(d) {
+      const bp = d.block_page || {};
+      let text;
+      if (bp.source === 'file') {
+        text = 'Serving custom page: ' + bp.path + ' (' + bp.origin + ')';
+      } else if (bp.error) {
+        text = 'Cannot use ' + bp.path + ' (' + bp.origin + '): ' + bp.error + ' — serving the built-in page.';
+      } else {
+        text = 'Serving the built-in page.';
+      }
+      if (d.block_page_env) text += ' [DATASHIELD_BLOCK_PAGE is set on Zoraxy and overrides the field above]';
+      const el = $('block-page-status');
+      el.textContent = text;
+      el.className = bp.error ? 'hint err' : 'hint';
+    }
+
     function load() {
       fetch('api/status')
         .then(r => r.json())
@@ -362,11 +395,12 @@
         blocklist_urls: urls,
         refresh_minutes: parseInt($('refresh-input').value, 10) || 0,
         min_valid_entries: parseInt($('min-input').value, 10) || 0,
-        trusted_proxies: lines('proxies-input')
+        trusted_proxies: lines('proxies-input'),
+        block_page_file: $('block-page-input').value.trim()
       };
       return api('api/settings', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         .then(() => {
-          ['urls-input', 'refresh-input', 'min-input', 'proxies-input'].forEach(id => delete $(id).dataset.dirty);
+          ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input'].forEach(id => delete $(id).dataset.dirty);
           flash('Settings saved. Downloading lists…');
           setTimeout(() => { load(); flash(''); }, 6000);
           load();
@@ -409,7 +443,7 @@
       const el = e.target.closest('[data-act]');
       if (el && actions[el.dataset.act]) actions[el.dataset.act](el.dataset.ip);
     });
-    ['urls-input', 'refresh-input', 'min-input', 'proxies-input'].forEach(id =>
+    ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input'].forEach(id =>
       $(id).addEventListener('input', e => { e.target.dataset.dirty = '1'; }));
     [['ip-input', 'manual-add'], ['allow-input', 'allow-add']].forEach(([id, act]) =>
       $(id).addEventListener('keydown', e => { if (e.key === 'Enter') actions[act](); }));

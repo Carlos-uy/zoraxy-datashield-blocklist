@@ -29,6 +29,7 @@ main.go                   # Plugin spec, wiring, HTTP handlers (sniff, block pag
 engine.go                 # engine: state, refresh/download, cache, client IP resolution, decision, stats
 ipset.go                  # ipSet (exact addrs + per-prefix-length maps), entry/list parsing, isPrivate
 config.go                 # config.json model, normalization/migration, atomic file writes, URL helpers
+blockpage.go              # Block page: built-in page, custom .html file (env > config > block.html), cached + live reload
 ui/index.html             # Plugin UI (embedded via //go:embed ui)
 mod/zoraxy_plugin/        # Zoraxy plugin library (copied verbatim from Zoraxy source)
 ```
@@ -39,12 +40,13 @@ mod/zoraxy_plugin/        # Zoraxy plugin library (copied verbatim from Zoraxy s
 2. `engine.load()` reads `config.json`, the cached lists in `cache/` and `stats.json` (no network), so protection starts immediately. A background `refreshAll` then downloads lists; `refreshLoop` repeats it every `refresh_minutes`.
 3. The HTTP server runs on `127.0.0.1:<port>` with:
    - `/sniff/` — `engine.sniffHandler`: resolves the client IP (`clientIP`), skips private ranges and allowlisted IPs, checks the manual list and every source set, records the block, returns `SniffResultAccept` to block or `SniffResultSkip`.
-   - `/block/` — `blockHandler`: writes the 403 page (counting happens in the sniff handler).
+   - `/block/` — `engine.blockHandler`: writes the 403 page from `blockPage` (counting happens in the sniff handler).
    - `/ui/` — embedded UI plus JSON API (all state-changing endpoints are POST-only):
      - `GET /ui/api/status` — sources (count/updated/error), settings, manual/allow/trusted lists, counters, recent blocks, top IPs
      - `POST /ui/api/refresh` — forced full re-download (ignores ETags)
-     - `POST /ui/api/settings` — JSON body `{blocklist_urls, refresh_minutes, min_valid_entries, trusted_proxies}`; empty `blocklist_urls` resets to the default list
+     - `POST /ui/api/settings` — JSON body `{blocklist_urls, refresh_minutes, min_valid_entries, trusted_proxies, block_page_file}`; empty `blocklist_urls` resets to the default list
      - `POST /ui/api/add-ip?ip=` / `remove-ip?ip=` — manual blocklist (IP or CIDR)
+     - `GET /ui/api/block-page` — sandboxed preview of the page in use; `?default=1` downloads the built-in template
      - `POST /ui/api/allow-add?ip=` / `allow-remove?ip=` — allowlist (IP or CIDR)
 
 ### Key design choices
@@ -54,6 +56,7 @@ mod/zoraxy_plugin/        # Zoraxy plugin library (copied verbatim from Zoraxy s
 - **Per-source isolation**: each URL keeps its own last good `ipSet`, ETag and error; one failing list never drops another. A download must contain at least `min_valid_entries` valid entries to replace the active data. The default URL has official mirrors (`defaultMirrors`) tried in order on failure. Downloads are capped at 32 MiB; URLs are redacted (no query/credentials) in logs and errors.
 - **Real client IP**: forwarding headers (`CF-Connecting-IP`, then `X-Forwarded-For` walked right-to-left skipping trusted hops, then `X-Real-IP`) are honoured only when the direct peer is in `trusted_proxies`.
 - **Private/loopback/link-local/CGNAT** addresses are never blocked; the allowlist wins over every list.
+- **Block page**: resolved as env `DATASHIELD_BLOCK_PAGE` → `block_page_file` → `block.html` → built-in. Only `.html`/`.htm`, max 1 MiB; cached in memory and re-checked at most every 5 s (`invalidate()` after settings changes). A configured/existing-but-unusable file falls back to the built-in page and is reported in `status.block_page.error`. Zoraxy runs plugins with the plugin folder as cwd and inherits its own environment (verified in Zoraxy `lifecycle.go`).
 - Persisted files next to the binary: `config.json` (legacy single `blocklist_url` is migrated), `cache/`, `stats.json`.
 
 ### Zoraxy plugin library

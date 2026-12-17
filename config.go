@@ -39,6 +39,7 @@ type config struct {
 	TrustedProxies  []string `json:"trusted_proxies"`
 	Allowlist       []string `json:"allowlist"`
 	ManualBlocklist []string `json:"manual_blocklist"`
+	BlockPageFile   string   `json:"block_page_file"` // custom 403 page (.html), relative to the plugin folder or absolute
 }
 
 func (c config) clone() config {
@@ -86,6 +87,10 @@ func (c *config) normalize() {
 	c.TrustedProxies = cleanEntries(c.TrustedProxies)
 	c.Allowlist = cleanEntries(c.Allowlist)
 	c.ManualBlocklist = cleanEntries(c.ManualBlocklist)
+	c.BlockPageFile = strings.TrimSpace(c.BlockPageFile)
+	if c.BlockPageFile != "" && validBlockPageName(c.BlockPageFile) != nil {
+		c.BlockPageFile = ""
+	}
 }
 
 // cleanEntries keeps valid IP/CIDR entries in canonical form, without duplicates, preserving order.

@@ -76,6 +76,8 @@ type engine struct {
 	refreshMu  sync.Mutex
 	reschedule chan struct{}
 
+	page *blockPage
+
 	blocked    atomic.Int64
 	statsDirty atomic.Bool
 	statsMu    sync.Mutex
@@ -90,6 +92,7 @@ func newEngine(dir string) *engine {
 		reschedule: make(chan struct{}, 1),
 		top:        map[netip.Addr]int64{},
 	}
+	e.page = newBlockPage(e)
 	empty := []*source{}
 	e.sources.Store(&empty)
 	e.manual.Store(newIPSet(0))

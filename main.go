@@ -33,7 +33,7 @@ var pluginSpec = plugin.IntroSpect{
 	URL:                   "https://github.com/Carlos-uy/zoraxy-datashield-blocklist",
 	Type:                  plugin.PluginType_Router,
 	VersionMajor:          1,
-	VersionMinor:          5,
+	VersionMinor:          6,
 	VersionPatch:          0,
 	DynamicCaptureSniff:   "/sniff",
 	DynamicCaptureIngress: "/block",
@@ -72,7 +72,7 @@ func main() {
 	mux := http.NewServeMux()
 	router := plugin.NewPathRouter()
 	router.RegisterDynamicSniffHandler("/sniff", mux, e.sniffHandler)
-	router.RegisterDynamicCaptureHandle("/block", mux, blockHandler)
+	router.RegisterDynamicCaptureHandle("/block", mux, e.blockHandler)
 
 	uiRouter := plugin.NewPluginEmbedUIRouter(pluginID, &uiFiles, "/ui", "/ui")
 	uiRouter.RegisterTerminateHandler(func() {
@@ -82,6 +82,7 @@ func main() {
 	}, mux)
 	uiRouter.HandleFunc("/api/status", e.statusHandler, mux)
 	uiRouter.HandleFunc("/api/refresh", e.refreshHandler, mux)
+	uiRouter.HandleFunc("/api/block-page", e.blockPageHandler, mux)
 	uiRouter.HandleFunc("/api/settings", e.settingsHandler, mux)
 	uiRouter.HandleFunc("/api/add-ip", e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, true), mux)
 	uiRouter.HandleFunc("/api/remove-ip", e.listHandler(func(c *config) *[]string { return &c.ManualBlocklist }, false), mux)
@@ -103,28 +104,6 @@ func (e *engine) sniffHandler(req *plugin.DynamicSniffForwardRequest) plugin.Sni
 	}
 	e.recordBlock(ip, req.Hostname, req.RequestURI, reason)
 	return plugin.SniffResultAccept
-}
-
-// blockHandler is called by Zoraxy when sniffHandler returns SniffResultAccept.
-func blockHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusForbidden)
-	fmt.Fprint(w, `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>403 Forbidden</title>
-  <style>
-    body { font-family: sans-serif; max-width: 600px; margin: 4rem auto; text-align: center; }
-    h1 { color: #c0392b; }
-    p { color: #555; margin-top: 1rem; }
-  </style>
-</head>
-<body>
-  <h1>403 Forbidden</h1>
-  <p>Your IP address has been identified as a threat by the Data-Shield security filter and access has been denied.</p>
-</body>
-</html>`)
 }
 
 // ---- API ------------------------------------------------------------------------------------
@@ -149,6 +128,9 @@ type statusResponse struct {
 	ManualIPs       []string       `json:"manual_ips"`
 	Allowlist       []string       `json:"allowlist"`
 	TrustedProxies  []string       `json:"trusted_proxies"`
+	BlockPageFile   string         `json:"block_page_file"`
+	BlockPage       blockPageInfo  `json:"block_page"`
+	BlockPageEnv    string         `json:"block_page_env,omitempty"` // value of the env override, if set
 	RecentBlocks    []blockEvent   `json:"recent_blocks"`
 	TopIPs          []topIP        `json:"top_ips"`
 }
@@ -179,6 +161,9 @@ func (e *engine) statusHandler(w http.ResponseWriter, r *http.Request) {
 		ManualIPs:       cfg.ManualBlocklist,
 		Allowlist:       cfg.Allowlist,
 		TrustedProxies:  cfg.TrustedProxies,
+		BlockPageFile:   cfg.BlockPageFile,
+		BlockPage:       e.page.status(),
+		BlockPageEnv:    strings.TrimSpace(os.Getenv(blockPageEnv)),
 		RecentBlocks:    e.recentBlocks(),
 		TopIPs:          e.topIPs(10),
 		Sources:         []sourceStatus{},
@@ -223,6 +208,7 @@ type settingsRequest struct {
 	RefreshMinutes  int      `json:"refresh_minutes"`
 	MinValidEntries int      `json:"min_valid_entries"`
 	TrustedProxies  []string `json:"trusted_proxies"`
+	BlockPageFile   string   `json:"block_page_file"`
 }
 
 // settingsHandler replaces the sources, refresh interval, minimum list size and trusted proxies.
@@ -262,6 +248,13 @@ func (e *engine) settingsHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Bad Request: min_valid_entries must not be negative", http.StatusBadRequest)
 			return
 		}
+		req.BlockPageFile = strings.TrimSpace(req.BlockPageFile)
+		if req.BlockPageFile != "" {
+			if err := validBlockPageName(req.BlockPageFile); err != nil {
+				http.Error(w, "Bad Request: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+		}
 		for _, p := range req.TrustedProxies {
 			if strings.TrimSpace(p) == "" {
 				continue
@@ -277,6 +270,7 @@ func (e *engine) settingsHandler(w http.ResponseWriter, r *http.Request) {
 			c.RefreshMinutes = req.RefreshMinutes
 			c.MinValidEntries = req.MinValidEntries
 			c.TrustedProxies = req.TrustedProxies
+			c.BlockPageFile = req.BlockPageFile
 			return nil
 		})
 		if err != nil {
@@ -284,6 +278,7 @@ func (e *engine) settingsHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Internal Server Error: could not save settings", http.StatusInternalServerError)
 			return
 		}
+		e.page.invalidate()
 		e.signalReschedule()
 		if newSources {
 			go func() {
