@@ -39,11 +39,15 @@ type config struct {
 	TrustedProxies  []string `json:"trusted_proxies"`
 	Allowlist       []string `json:"allowlist"`
 	ManualBlocklist []string `json:"manual_blocklist"`
-	BlockPageFile   string   `json:"block_page_file"`        // custom 403 page (.html), relative to the plugin folder or absolute
-	AlertBanner     *bool    `json:"alert_banner,omitempty"` // stale-list banner + log line (default on)
-	AlertNtfy       bool     `json:"alert_ntfy"`             // stale-list notifications to ntfy
-	NtfyURL         string   `json:"ntfy_url"`               // full topic URL, e.g. https://ntfy.example.com/topic
-	NtfyToken       string   `json:"ntfy_token,omitempty"`   // optional access token (never shown in the UI)
+	BlockPageFile   string   `json:"block_page_file"`         // custom 403 page (.html), relative to the plugin folder or absolute
+	AlertBanner     *bool    `json:"alert_banner,omitempty"`  // stale-list banner + log line (default on)
+	AlertNtfy       bool     `json:"alert_ntfy"`              // stale-list notifications to ntfy
+	NtfyURL         string   `json:"ntfy_url"`                // full topic URL, e.g. https://ntfy.example.com/topic
+	NtfyToken       string   `json:"ntfy_token,omitempty"`    // optional access token (never shown in the UI)
+	AlertTitle      string   `json:"alert_title,omitempty"`   // custom ntfy title for "list out of date" (empty = default)
+	AlertText       string   `json:"alert_text,omitempty"`    // custom ntfy text, may use {{LIST}} {{AGE}} {{ERROR}}
+	RecoverTitle    string   `json:"recover_title,omitempty"` // custom title for "list recovered"
+	RecoverText     string   `json:"recover_text,omitempty"`  // custom text for "list recovered", may use {{LIST}}
 }
 
 // bannerOn reports whether the banner/log alert channel is enabled (it is by default).
@@ -100,6 +104,10 @@ func (c *config) normalize() {
 	c.ManualBlocklist = cleanEntries(c.ManualBlocklist)
 	c.NtfyURL = strings.TrimSpace(c.NtfyURL)
 	c.NtfyToken = strings.TrimSpace(c.NtfyToken)
+	c.AlertTitle = clipRunes(strings.TrimSpace(c.AlertTitle), maxAlertTitleRunes)
+	c.RecoverTitle = clipRunes(strings.TrimSpace(c.RecoverTitle), maxAlertTitleRunes)
+	c.AlertText = clipRunes(strings.TrimSpace(c.AlertText), maxAlertTextRunes)
+	c.RecoverText = clipRunes(strings.TrimSpace(c.RecoverText), maxAlertTextRunes)
 	if c.NtfyURL != "" && validateURL(c.NtfyURL) != nil {
 		c.NtfyURL = ""
 	}

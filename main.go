@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	plugin "github.com/yax/zoraxy-datashield-blocklist/mod/zoraxy_plugin"
 )
@@ -34,7 +35,7 @@ var pluginSpec = plugin.IntroSpect{
 	URL:                   "https://github.com/Carlos-uy/zoraxy-datashield-blocklist",
 	Type:                  plugin.PluginType_Router,
 	VersionMajor:          1,
-	VersionMinor:          8,
+	VersionMinor:          9,
 	VersionPatch:          0,
 	DynamicCaptureSniff:   "/sniff",
 	DynamicCaptureIngress: "/block",
@@ -142,6 +143,10 @@ type statusResponse struct {
 	AlertNtfy       bool           `json:"alert_ntfy"`
 	NtfyURL         string         `json:"ntfy_url"`
 	NtfyTokenSet    bool           `json:"ntfy_token_set"`
+	AlertTitle      string         `json:"alert_title"`
+	AlertText       string         `json:"alert_text"`
+	RecoverTitle    string         `json:"recover_title"`
+	RecoverText     string         `json:"recover_text"`
 	RecentBlocks    []blockEvent   `json:"recent_blocks"`
 	TopIPs          []topIP        `json:"top_ips"`
 }
@@ -176,6 +181,10 @@ func (e *engine) statusHandler(w http.ResponseWriter, r *http.Request) {
 		AlertNtfy:       cfg.AlertNtfy,
 		NtfyURL:         cfg.NtfyURL,
 		NtfyTokenSet:    cfg.NtfyToken != "",
+		AlertTitle:      cfg.AlertTitle,
+		AlertText:       cfg.AlertText,
+		RecoverTitle:    cfg.RecoverTitle,
+		RecoverText:     cfg.RecoverText,
 		Alerts:          []string{},
 		TrustedProxies:  cfg.TrustedProxies,
 		BlockPageFile:   cfg.BlockPageFile,
@@ -185,8 +194,8 @@ func (e *engine) statusHandler(w http.ResponseWriter, r *http.Request) {
 		TopIPs:          e.topIPs(10),
 		Sources:         []sourceStatus{},
 	}
-	for _, msg := range e.staleSources(time.Now()) {
-		resp.Alerts = append(resp.Alerts, msg)
+	for _, info := range e.staleSources(time.Now()) {
+		resp.Alerts = append(resp.Alerts, info.Msg)
 	}
 	sort.Strings(resp.Alerts)
 	if len(cfg.BlocklistURLs) > 0 {
@@ -272,6 +281,11 @@ type settingsRequest struct {
 	AlertNtfy   *bool   `json:"alert_ntfy"`
 	NtfyURL     *string `json:"ntfy_url"`
 	NtfyToken   *string `json:"ntfy_token"`
+	// Custom ntfy texts (nil = unchanged, "" = back to the default text).
+	AlertTitle   *string `json:"alert_title"`
+	AlertText    *string `json:"alert_text"`
+	RecoverTitle *string `json:"recover_title"`
+	RecoverText  *string `json:"recover_text"`
 }
 
 // settingsHandler replaces the sources, refresh interval, minimum list size and trusted proxies.
@@ -349,7 +363,29 @@ func (e *engine) settingsHandler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		for _, f := range []struct {
+			name  string
+			v     *string
+			limit int
+		}{
+			{"alert_title", req.AlertTitle, maxAlertTitleRunes}, {"recover_title", req.RecoverTitle, maxAlertTitleRunes},
+			{"alert_text", req.AlertText, maxAlertTextRunes}, {"recover_text", req.RecoverText, maxAlertTextRunes},
+		} {
+			if f.v != nil && utf8.RuneCountInString(strings.TrimSpace(*f.v)) > f.limit {
+				http.Error(w, fmt.Sprintf("Bad Request: %s must be at most %d characters", f.name, f.limit), http.StatusBadRequest)
+				return
+			}
+		}
+
 		newSources, err := e.update(func(c *config) error {
+			for _, f := range []struct {
+				dst *string
+				v   *string
+			}{{&c.AlertTitle, req.AlertTitle}, {&c.AlertText, req.AlertText}, {&c.RecoverTitle, req.RecoverTitle}, {&c.RecoverText, req.RecoverText}} {
+				if f.v != nil {
+					*f.dst = *f.v
+				}
+			}
 			if req.AlertBanner != nil {
 				v := *req.AlertBanner
 				c.AlertBanner = &v

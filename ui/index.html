@@ -160,6 +160,7 @@
     .alert-banner { background: #fed7d7; color: #742a2a; border: 1px solid #fc8181; border-radius: 8px; padding: .75rem 1rem; margin-bottom: 1rem; font-size: .88rem; }
     body.darkTheme .alert-banner { background: #3a1a1a; color: #fed7d7; border-color: #7b2d2d; }
     .alert-banner ul { margin: .35rem 0 0 1.1rem; padding: 0; }
+    .sub-h { font-size: .9rem; margin: 1.25rem 0 .25rem; }
     .check-row { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; font-size: .9rem; }
     .host-ips { font-size: .75rem; color: var(--text_color_secondary); margin-left: .5rem; }
     .scroll-box { max-height: 29rem; overflow-y: auto; }
@@ -275,9 +276,20 @@
     <label class="field-label" for="ntfy-token">ntfy access token (optional, sent as Bearer token)</label>
     <input type="password" id="ntfy-token" autocomplete="off" placeholder="" data-alert="1" />
     <div id="ntfy-token-state" class="hint"></div>
+
+    <h3 class="sub-h">Message texts (optional)</h3>
+    <div class="hint">Leave a field empty to use the default shown in grey. Placeholders: <code>{{LIST}}</code> (list URL without credentials), <code>{{AGE}}</code> (time without a successful update) and <code>{{ERROR}}</code> (last error, may be empty). Plain text; accents and emoji are fine.</div>
+    <label class="field-label" for="alert-title">Title when a list is out of date</label>
+    <input type="text" id="alert-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list out of date" data-alert="1" />
+    <label class="field-label" for="alert-text">Message when a list is out of date</label>
+    <textarea id="alert-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: no successful update for {{AGE}} (last error: ...)" data-alert="1"></textarea>
+    <label class="field-label" for="recover-title">Title when a list recovers</label>
+    <input type="text" id="recover-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list recovered" data-alert="1" />
+    <label class="field-label" for="recover-text">Message when a list recovers</label>
+    <textarea id="recover-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: updating again" data-alert="1"></textarea>
     <div class="row">
       <button data-act="save-settings">Save</button>
-      <button type="button" class="btn-secondary" data-act="ntfy-test">Send test (uses saved settings)</button>
+      <button type="button" class="btn-secondary" data-act="ntfy-test">Send test messages (uses saved settings)</button>
       <button type="button" class="btn-secondary" data-act="ntfy-clear-token">Remove saved token</button>
     </div>
   </div>
@@ -422,6 +434,10 @@
         if (document.activeElement !== el && !el.dataset.dirty) el.checked = !!v;
       });
       setIfIdle('ntfy-url', d.ntfy_url || '');
+      setIfIdle('alert-title', d.alert_title || '');
+      setIfIdle('alert-text', d.alert_text || '');
+      setIfIdle('recover-title', d.recover_title || '');
+      setIfIdle('recover-text', d.recover_text || '');
       $('ntfy-token-state').textContent = d.ntfy_token_set ? 'A token is saved. Leave the field empty to keep it.' : 'No token saved.';
       renderList('ip-list', d.manual_ips, 'No manual IPs added.', 'manual-remove');
 
@@ -474,7 +490,11 @@
         block_page_file: d.block_page_file || '',
         alert_banner: !!d.alert_banner,
         alert_ntfy: !!d.alert_ntfy,
-        ntfy_url: d.ntfy_url || ''
+        ntfy_url: d.ntfy_url || '',
+        alert_title: d.alert_title || '',
+        alert_text: d.alert_text || '',
+        recover_title: d.recover_title || '',
+        recover_text: d.recover_text || ''
       };
     }
 
@@ -487,13 +507,17 @@
         block_page_file: $('block-page-input').value.trim(),
         alert_banner: $('alert-banner-on').checked,
         alert_ntfy: $('alert-ntfy-on').checked,
-        ntfy_url: $('ntfy-url').value.trim()
+        ntfy_url: $('ntfy-url').value.trim(),
+        alert_title: $('alert-title').value,
+        alert_text: $('alert-text').value,
+        recover_title: $('recover-title').value,
+        recover_text: $('recover-text').value
       };
       const tok = $('ntfy-token').value.trim();
       if (tok) body.ntfy_token = tok;
       return api('api/settings', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         .then(() => {
-          ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input', 'alert-banner-on', 'alert-ntfy-on', 'ntfy-url'].forEach(id => delete $(id).dataset.dirty);
+          ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input', 'alert-banner-on', 'alert-ntfy-on', 'ntfy-url', 'alert-title', 'alert-text', 'recover-title', 'recover-text'].forEach(id => delete $(id).dataset.dirty);
           $('ntfy-token').value = '';
           flash('Settings saved. Downloading lists…');
           setTimeout(() => { load(); flash(''); }, 6000);
@@ -543,8 +567,8 @@
         } catch (err) { out.textContent = 'Check failed: ' + err.message; }
       },
       'ntfy-test': () => {
-        flash('Sending test notification…');
-        api('api/ntfy-test').then(() => flash('Test notification sent.', 5000)).catch(e => flash('ntfy test failed: ' + e.message, 8000));
+        flash('Sending test messages…');
+        api('api/ntfy-test').then(() => flash('Two test messages sent (out of date + recovered).', 6000)).catch(e => flash('ntfy test failed: ' + e.message, 8000));
       },
       'ntfy-clear-token': () => {
         api('api/settings', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign(savedSettingsBody(), { ntfy_token: '' })) })
@@ -577,7 +601,7 @@
       const el = e.target.closest('[data-act]');
       if (el && actions[el.dataset.act]) actions[el.dataset.act](el.dataset.ip);
     });
-    ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input', 'ntfy-url'].forEach(id =>
+    ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input', 'ntfy-url', 'alert-title', 'alert-text', 'recover-title', 'recover-text'].forEach(id =>
       $(id).addEventListener('input', e => { e.target.dataset.dirty = '1'; }));
     ['alert-banner-on', 'alert-ntfy-on'].forEach(id =>
       $(id).addEventListener('change', e => { e.target.dataset.dirty = '1'; }));

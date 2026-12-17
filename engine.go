@@ -80,7 +80,7 @@ type engine struct {
 
 	started    time.Time
 	alertMu    sync.Mutex
-	alerted    map[string]string     // stale sources already announced
+	alerted    map[string]staleInfo  // stale sources already announced
 	allowDyn   atomic.Pointer[ipSet] // addresses the allowlist host names currently resolve to
 	allowHosts atomic.Pointer[[]string]
 	dnsMu      sync.Mutex
@@ -102,7 +102,7 @@ func newEngine(dir string) *engine {
 		reschedule: make(chan struct{}, 1),
 		top:        map[netip.Addr]int64{},
 		started:    time.Now(),
-		alerted:    map[string]string{},
+		alerted:    map[string]staleInfo{},
 		dns:        map[string]*hostState{},
 		resolveNow: make(chan struct{}, 1),
 		lookup:     defaultLookup,

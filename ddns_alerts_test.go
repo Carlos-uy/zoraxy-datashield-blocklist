@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -154,7 +155,7 @@ func TestStaleSources(t *testing.T) {
 	}
 	e.started = now.Add(-31 * time.Minute)
 	got := e.staleSources(now)
-	if len(got) != 1 || !strings.Contains(got[s.url], "not loaded") || strings.Contains(got[s.url], "secret") {
+	if len(got) != 1 || !strings.Contains(got[s.url].Msg, "not loaded") || strings.Contains(got[s.url].Msg, "secret") {
 		t.Fatalf("never loaded: %v", got)
 	}
 	s.mu.Lock()
@@ -167,7 +168,7 @@ func TestStaleSources(t *testing.T) {
 	s.updated = now.Add(-25 * time.Hour)
 	s.mu.Unlock()
 	got = e.staleSources(now)
-	if len(got) != 1 || !strings.Contains(got[s.url], "no successful update for 25h0m0s") || !strings.Contains(got[s.url], "boom") {
+	if len(got) != 1 || !strings.Contains(got[s.url].Msg, "no successful update for 25h 0m") || !strings.Contains(got[s.url].Msg, "boom") {
 		t.Fatalf("stale: %v", got)
 	}
 	// Long refresh intervals raise the threshold to 3 intervals.
@@ -317,12 +318,82 @@ func TestNtfyTestHandler(t *testing.T) {
 	}
 	good, hits := ntfyServer(t, http.StatusOK)
 	e.update(func(c *config) error { c.NtfyURL = good.URL; return nil })
-	if c := call(); c != http.StatusOK || len(hits()) != 1 {
+	if c := call(); c != http.StatusOK {
 		t.Fatalf("good server: code %d", c)
+	}
+	h := hits()
+	if len(h) != 2 || !strings.HasPrefix(h[0].title, "[TEST] ") || !strings.HasPrefix(h[1].title, "[TEST] ") || h[0].prio != "default" || h[1].prio != "default" {
+		t.Fatalf("test messages = %+v", h)
 	}
 	rr := httptest.NewRecorder()
 	e.ntfyTestHandler(rr, httptest.NewRequest(http.MethodGet, "/api/ntfy-test", nil))
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET must be rejected, got %d", rr.Code)
+	}
+}
+
+func TestCustomAlertTexts(t *testing.T) {
+	info := staleInfo{List: "https://l.example/x.txt", Age: 25*time.Hour + 3*time.Minute, Err: "boom", Msg: "default sentence"}
+	title, text := alertTexts(config{}, info)
+	if title != "Data-Shield list out of date" || text != "default sentence" {
+		t.Fatalf("defaults: %q / %q", title, text)
+	}
+	cfg := config{AlertTitle: "Atención: lista caída", AlertText: "{{LIST}} lleva {{AGE}} sin actualizar ({{ERROR}})",
+		RecoverTitle: "Lista OK", RecoverText: "{{LIST}} volvió"}
+	title, text = alertTexts(cfg, info)
+	if title != "Atención: lista caída" || text != "https://l.example/x.txt lleva 25h 3m sin actualizar (boom)" {
+		t.Fatalf("custom: %q / %q", title, text)
+	}
+	title, text = recoverTexts(cfg, info.List)
+	if title != "Lista OK" || text != "https://l.example/x.txt volvió" {
+		t.Fatalf("recover: %q / %q", title, text)
+	}
+	if title, text = recoverTexts(config{}, "L"); title != "Data-Shield list recovered" || text != "L: updating again" {
+		t.Fatalf("recover defaults: %q / %q", title, text)
+	}
+}
+
+func TestHeaderSafeAndClip(t *testing.T) {
+	if got := headerSafe("plain title"); got != "plain title" {
+		t.Fatalf("ascii changed: %q", got)
+	}
+	got := headerSafe("Atención\r\nX-Evil: 1")
+	if strings.ContainsAny(got, "\r\n") || !strings.HasPrefix(got, "=?UTF-8?") {
+		t.Fatalf("not safe/encoded: %q", got)
+	}
+	dec, err := new(mime.WordDecoder).DecodeHeader(got)
+	if err != nil || dec != "Atención  X-Evil: 1" {
+		t.Fatalf("round trip = %q, %v", dec, err)
+	}
+	if clipRunes("ñññññ", 3) != "ñññ" {
+		t.Fatal("clipRunes split a rune")
+	}
+}
+
+func TestSettingsCustomTextsPersist(t *testing.T) {
+	e := newTestEngine(t)
+	post := func(body string) int {
+		rr := httptest.NewRecorder()
+		e.settingsHandler(rr, httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader(body)))
+		return rr.Code
+	}
+	if c := post(`{"alert_text":"` + strings.Repeat("x", maxAlertTextRunes+1) + `"}`); c != http.StatusBadRequest {
+		t.Fatalf("too long accepted: %d", c)
+	}
+	if c := post(`{"alert_title":"Aviso","alert_text":"{{LIST}} caída","recover_title":"OK","recover_text":"{{LIST}} ok"}`); c != http.StatusOK {
+		t.Fatalf("save: %d", c)
+	}
+	// Omitted fields keep the texts; a restart (reload from disk) keeps them too.
+	if c := post(`{}`); c != http.StatusOK {
+		t.Fatal("empty save failed")
+	}
+	e2 := newEngine(e.dir)
+	e2.load()
+	c := e2.config()
+	if c.AlertTitle != "Aviso" || c.AlertText != "{{LIST}} caída" || c.RecoverTitle != "OK" || c.RecoverText != "{{LIST}} ok" {
+		t.Fatalf("texts not persisted: %+v", c)
+	}
+	if code := post(`{"alert_text":""}`); code != http.StatusOK || e.config().AlertText != "" || e.config().AlertTitle != "Aviso" {
+		t.Fatal("empty string must reset only that text to the default")
 	}
 }

@@ -144,7 +144,7 @@ Example `config.json` (a legacy `blocklist_url` field from older versions is mig
 - Manual blocklist is now persistent
 - Recent blocks (last 100) and top blocked IPs in the UI; counter, recent blocks and ranking survive restarts
 - Allowlist accepts DDNS host names (for example `home.example.duckdns.org`): they are resolved every 5 minutes, so a changing home IP stays allowed; if DNS fails the last good addresses stay in force
-- Stale-list alerts, two independent channels switched on/off in the UI: a warning banner plus a Zoraxy log line, and notifications to a [ntfy](https://docs.ntfy.sh/publish/) topic (optional Bearer token; "Send test" button). A list is stale after 24 h (or 3 refresh intervals) without a successful update, or if it never loaded
+- Stale-list alerts, two independent channels switched on/off in the UI: a warning banner plus a Zoraxy log line, and notifications to a [ntfy](https://docs.ntfy.sh/publish/) topic (optional Bearer token). The title and message of both notifications ("out of date" and "recovered") can be rewritten in the UI with the placeholders `{{LIST}}`, `{{AGE}}` and `{{ERROR}}`; they are stored in `config.json`. "Send test messages" sends both with sample data. A list is stale after 24 h (or 3 refresh intervals) without a successful update, or if it never loaded
 - "Check an IP" tool in the UI: shows whether an address is private, allowlisted, in the manual list or in which list
 - Block page placeholders `{{IP}}`, `{{HOST}}` and `{{TIME}}` (HTML-escaped; the preview shows sample values)
 - State-changing API calls are POST-only (`/ui/api/add-ip`, `remove-ip`, `allow-add`, `allow-remove`, `settings`, `refresh`); `/ui/api/set-url` is replaced by `/ui/api/settings`
