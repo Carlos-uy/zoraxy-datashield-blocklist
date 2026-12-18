@@ -1,24 +1,65 @@
-# zoraxy-datashield-blocklist
+# Data-Shield Blocklist for Zoraxy
 
-A [Zoraxy](https://zoraxy.aroz.org/) plugin that blocks incoming connections from IPs listed in the [Data-Shield IPv4 Blocklist](https://github.com/duggytuxy/Data-Shield_IPv4_Blocklist) — roughly 100,000 known-malicious IPv4 addresses — plus any extra lists you add.
+> **Thank you to the original creator, kianby!** This plugin grew from your work: you brought the Data-Shield blocklist to Zoraxy and shared it with everyone. Original repository:
+> <https://github.com/kianby/zoraxy-datashield-blocklist>
+> Without that foundation, none of the improvements below would exist. 🙏
 
-> Fork of [kianby/zoraxy-datashield-blocklist](https://github.com/kianby/zoraxy-datashield-blocklist) with the improvements listed under [What's new in 1.5](#whats-new-in-15).
+A [Zoraxy](https://zoraxy.aroz.org/) plugin that blocks incoming connections from IPs listed in the [Data-Shield IPv4 Blocklist](https://github.com/duggytuxy/Data-Shield_IPv4_Blocklist) — roughly 100,000 known-malicious IPv4 addresses — plus any extra lists you add. It works on its own, with no account and no external service besides the lists themselves.
 
-![Plugin UI screenshot](screenshot.png)
+![Data-Shield Blocklist in dark mode](docs/overview-dark.png)
 
-## Features
+## Highlights
 
-- Blocks ~100k threat IPs from the Data-Shield list with sub-millisecond overhead per request (lock-free lookups)
-- **Lists are cached on disk**: after a restart the plugin protects immediately, even if the network is down
-- **Several lists at once** (IPs and CIDR ranges, IPv4 and IPv6); a failing list keeps its last good data
-- **Mirror fallback** for the default list (official GitLab, Codeberg and Bitbucket mirrors)
-- **Conditional downloads** (`ETag`) and a configurable refresh interval (default every 2 hours, minimum 15 minutes)
-- **Allowlist** (IPs/CIDR that are never blocked) and **persistent manual blocklist**
-- **Trusted proxies**: real client IP from `CF-Connecting-IP` / `X-Forwarded-For` / `X-Real-IP`, honoured only when the request comes from a proxy you list
-- **Custom 403 page**: drop a `block.html` next to the plugin (or point to any `.html` file from the UI, `config.json` or an environment variable); edits apply without a restart
-- Live stats: entries loaded, last update per list, total blocked requests (persisted), recent blocks, top blocked IPs
-- Private/loopback/link-local/CGNAT addresses are never blocked
-- Static binaries (no glibc), so it also loads inside Alpine/musl-based Zoraxy containers
+**Protection that keeps working**
+
+- **Lists cached on disk**: after a restart the plugin protects immediately, even if the network is down.
+- **Several lists at once** (IPs and CIDR ranges, IPv4 and IPv6). A failing list keeps its last good data and never affects the others; a download must contain a minimum number of valid entries before it replaces the active data, so an HTML error page can never wipe your protection.
+- **Mirror fallback** for the default list (official GitLab, Codeberg and Bitbucket mirrors), conditional downloads (`ETag`) and a configurable refresh interval.
+- Lock-free lookups: sub-millisecond overhead per request.
+
+**Fewer false alarms, real client IPs**
+
+- **Allowlist** of IPs, CIDR ranges and **DDNS host names** (resolved every 5 minutes, so a changing home IP stays allowed). The allowlist always wins over every list.
+- **Trusted proxies**: the real client IP is read from `CF-Connecting-IP`, `X-Forwarded-For` or `X-Real-IP` only when the request comes from a proxy you list, so visitors cannot spoof it.
+- Private, loopback, link-local and CGNAT addresses are never blocked.
+- **Persistent manual blocklist** for your own IPs and ranges.
+
+**Know what is happening**
+
+- Live stats that survive restarts: entries loaded, last update per list, total blocked requests, the last 100 blocks and the most blocked IPs.
+- **Check an IP**: tells you whether an address is private, allowlisted, in your manual list or in which list, and whether it would be blocked.
+- **Stale-list alerts**: a banner in the UI plus a log line, and/or a notification to a [ntfy](https://docs.ntfy.sh/publish/) topic, with the title and text of the messages fully editable.
+
+**Your own block page**
+
+- Custom 403 page (`block.html`, a field in the UI, or an environment variable) with `{{IP}}`, `{{HOST}}` and `{{TIME}}` placeholders, live reload and a preview in the UI.
+
+**Modern interface**
+
+- Theme-aware design that follows Zoraxy's light and dark modes, and a layout that adapts to phones: tables slide sideways instead of squeezing the text.
+- Static binaries (no glibc), so the plugin also loads inside Alpine/musl-based Zoraxy containers.
+
+## Screenshots
+
+| Allowlist and manual blocklist | Check an IP |
+| --- | --- |
+| ![Allowlist and manual blocklist](docs/panel-lists.png) | ![Check an IP](docs/panel-check.png) |
+
+![Recent blocks and top blocked IPs](docs/panel-recent.png)
+
+![Alerts](docs/panel-alerts.png)
+
+![Block page](docs/panel-blockpage.png)
+
+| Light mode | On a phone |
+| --- | --- |
+| ![Light mode](docs/overview-light.png) | ![Phone layout](docs/mobile-dark.png) |
+
+## How it works
+
+The plugin uses Zoraxy's **Dynamic Capture** mode. Zoraxy asks the plugin about every request (`/sniff`); the plugin resolves the client IP, skips private and allowlisted addresses, looks the IP up in the manual list and in every blocklist (an in-memory lookup), and answers *block* or *let it through*. For blocked requests Zoraxy sends the visitor to the plugin's block handler, which returns the `403 Forbidden` page before the request reaches any of your services.
+
+On startup the plugin loads its configuration and the cached lists from disk (no network), so protection starts at once; a background task then downloads the lists and repeats it every refresh interval.
 
 ## Requirements
 
@@ -29,7 +70,7 @@ A [Zoraxy](https://zoraxy.aroz.org/) plugin that blocks incoming connections fro
 
 ### From the Zoraxy App Store (recommended)
 
-This fork publishes its own plugin index, so Zoraxy can install and list it like any store plugin:
+This repository publishes its own plugin index, so Zoraxy can install and list it like any store plugin:
 
 1. In Zoraxy open **App Store → Settings** (App Store Settings → *Plugin Store Sources*).
 2. Add this source URL and click **Add Source**:
@@ -40,7 +81,7 @@ This fork publishes its own plugin index, so Zoraxy can install and list it like
 
 3. Find **Data-Shield Blocklist** in the App Store and install it, then enable it from the Plugins page.
 
-Zoraxy downloads the binary for its own OS/architecture from the latest GitHub release (linux 386/amd64/arm/arm64/mipsle/riscv64, windows amd64). If you already have the original plugin from the official store installed, remove it first: both use the same plugin ID.
+Zoraxy downloads the binary for its own OS/architecture from the latest GitHub release (linux 386/amd64/arm/arm64/mipsle/riscv64, windows amd64). If you already have another build of this plugin installed, remove it first: they share the same plugin ID.
 
 ### Pre-built binary
 
@@ -93,8 +134,21 @@ Notes:
 - The file must be a single self-contained `.html`/`.htm` of at most 1 MiB: put CSS inline and embed images as `data:` URIs, because blocked visitors cannot load other files from the plugin.
 - Changes to the file are picked up within a few seconds; changing the setting applies immediately.
 - If a configured file is missing, empty, too large or unreadable, the built-in page is served (never an empty response) and the problem is shown in the UI and logged once.
-- The response status is always `403 Forbidden`. The page is served as-is (no template placeholders).
+- The response status is always `403 Forbidden`. The placeholders `{{IP}}`, `{{HOST}}` and `{{TIME}}` are replaced (HTML-escaped) with the blocked visitor's data; `{{IP}}` comes from the forwarding headers sent by Zoraxy and shows `-` when there is none. The preview in the UI uses sample values.
 - The UI can preview the page in use (opened sandboxed) and download the built-in page as a starting template.
+
+### Alerts
+
+A list is considered **out of date** when it has not been updated successfully for 24 hours (or three refresh intervals, if longer) or it never loaded. The plugin tells you only when the state changes (out of date, and again when it recovers), through two independent channels you can switch on or off in the UI:
+
+- a warning banner in the plugin page plus a line in the Zoraxy log;
+- a notification to a [ntfy](https://docs.ntfy.sh/publish/) topic (optionally with a Bearer token, which is never shown again once saved).
+
+The title and message of both notifications ("out of date" and "recovered") can be rewritten in the UI. The placeholders `{{LIST}}` (address of the list, without credentials), `{{AGE}}` (time without a successful update) and `{{ERROR}}` (last error) are available from an *Insert variable* menu next to each field. *Send test messages* sends both using the real data of your first list, with `[TEST]` in front of each title.
+
+### Check an IP
+
+Type an address and the plugin tells you, without blocking anything, whether it is private, allowlisted, in the manual list or in which list, and whether it would be blocked.
 
 ### What gets blocked
 
@@ -131,24 +185,34 @@ Example `config.json` (a legacy `blocklist_url` field from older versions is mig
 }
 ```
 
-## What's new in 1.6
+## Version history
 
-- Customisable block page (`block.html`, UI field, `DATASHIELD_BLOCK_PAGE`) with live reload, preview and downloadable template
+### 1.9.x
 
-## What's new in 1.5
+- Modern interface (theme-aware cards and panels, header with status) and a phone-friendly layout: the tables keep a readable width and scroll sideways instead of squeezing the text; buttons and fields wrap with proper spacing.
+- Customizable ntfy alert texts with an *Insert variable* menu next to every field.
 
-- On-disk cache of every list; protection starts before the first download finishes
-- Several lists, CIDR and IPv6 support, ETag conditional requests, mirror fallback, 32 MiB download cap
-- Configurable refresh interval (default 2 h instead of 6 h) and minimum list size
-- Allowlist, trusted proxies / real client IP resolution
-- Manual blocklist is now persistent
-- Recent blocks (last 100) and top blocked IPs in the UI; counter, recent blocks and ranking survive restarts
-- Allowlist accepts DDNS host names (for example `home.example.duckdns.org`): they are resolved every 5 minutes, so a changing home IP stays allowed; if DNS fails the last good addresses stay in force
-- Stale-list alerts, two independent channels switched on/off in the UI: a warning banner plus a Zoraxy log line, and notifications to a [ntfy](https://docs.ntfy.sh/publish/) topic (optional Bearer token). The title and message of both notifications ("out of date" and "recovered") can be rewritten in the UI with the placeholders `{{LIST}}`, `{{AGE}}` and `{{ERROR}}` (an "Insert variable" menu under each field adds them at the cursor); they are stored in `config.json`. "Send test messages" sends both using the real data of your first list (URL, age, last error), with `[TEST]` in front of each title. A list is stale after 24 h (or 3 refresh intervals) without a successful update, or if it never loaded
-- "Check an IP" tool in the UI: shows whether an address is private, allowlisted, in the manual list or in which list
-- Block page placeholders `{{IP}}`, `{{HOST}}` and `{{TIME}}` (HTML-escaped; the preview shows sample values)
-- State-changing API calls are POST-only (`/ui/api/add-ip`, `remove-ip`, `allow-add`, `allow-remove`, `settings`, `refresh`); `/ui/api/set-url` is replaced by `/ui/api/settings`
-- Static (`CGO_ENABLED=0`) release binaries; CI runs `go vet` and `go test -race`
+### 1.8
+
+- DDNS host names in the allowlist and stale-list alerts (banner/log and ntfy, independent toggles).
+
+### 1.7
+
+- The last 100 blocks and the top blocked IPs are persisted; the recent blocks box scrolls with a sticky header.
+- *Check an IP* tool and block page placeholders `{{IP}}`, `{{HOST}}`, `{{TIME}}`.
+
+### 1.6
+
+- Customizable block page (`block.html`, UI field, `DATASHIELD_BLOCK_PAGE`) with live reload, preview and downloadable template.
+
+### 1.5
+
+- On-disk cache of every list: protection starts before the first download finishes.
+- Several lists, CIDR and IPv6 support, ETag conditional requests, mirror fallback and a 32 MiB download cap.
+- Configurable refresh interval (default 2 h instead of 6 h) and minimum list size.
+- Allowlist, trusted proxies and real client IP resolution; the manual blocklist is now persistent.
+- State-changing API calls are POST-only; `/ui/api/set-url` was replaced by `/ui/api/settings`.
+- Static (`CGO_ENABLED=0`) release binaries; CI runs `go vet` and `go test -race`.
 
 ## Releasing a new version
 
