@@ -137,6 +137,12 @@ Notes:
 - The response status is always `403 Forbidden`. The placeholders `{{IP}}`, `{{HOST}}` and `{{TIME}}` are replaced (HTML-escaped) with the blocked visitor's data; `{{IP}}` comes from the forwarding headers sent by Zoraxy and shows `-` when there is none. The preview in the UI uses sample values.
 - The UI can preview the page in use (opened sandboxed) and download the built-in page as a starting template.
 
+#### Example block page
+
+[`examples/block.html`](examples/block.html) is a ready-to-use page: an interactive particle background that reacts to mouse and touch, a shield whose keyhole is opened by a key (animated in a loop), a message explaining that the block lasts while the address stays on the list and can be permanent, and the request details (`{{IP}}`, `{{HOST}}`, `{{TIME}}`). It is a single self-contained file of about 14 KB with no external requests, and the shield is drawn in the page itself (no logo files). Copy it next to the binary as `block.html`, or point `block_page_file` to it.
+
+![Example block page](docs/blockpage-example.png)
+
 ### Alerts
 
 A list is considered **out of date** when it has not been updated successfully for 24 hours (or three refresh intervals, if longer) or it never loaded. The plugin tells you only when the state changes (out of date, and again when it recovers), through two independent channels you can switch on or off in the UI:
