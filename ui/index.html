@@ -176,6 +176,17 @@
     .alert-banner { background: #fed7d7; color: #742a2a; border: 1px solid #fc8181; border-radius: 8px; padding: .75rem 1rem; margin-bottom: 1rem; font-size: .88rem; }
     body.darkTheme .alert-banner { background: #3a1a1a; color: #fed7d7; border-color: #7b2d2d; }
     .alert-banner ul { margin: .35rem 0 0 1.1rem; padding: 0; }
+    .kv { display: grid; grid-template-columns: minmax(9rem, 14rem) 1fr; gap: .45rem 1rem; margin-top: .75rem; font-size: .9rem; }
+    .kv dt { color: var(--text_color_secondary); }
+    .kv dd { min-width: 0; overflow-wrap: anywhere; }
+    .kv code, .kv .mono { font-family: monospace; }
+    .kv ul { list-style: none; }
+    .kv .off { color: var(--text_color_secondary); }
+    .cfg-note { font-size: .88rem; border-radius: 8px; padding: .65rem .9rem; margin-top: .75rem; background: var(--soft); border: 1px solid var(--line); }
+    .cfg-note.err { background: #fed7d7; color: #742a2a; border-color: #fc8181; }
+    body.darkTheme .cfg-note.err { background: #3a1a1a; color: #fed7d7; border-color: #7b2d2d; }
+    .cfg-note ul { margin: .3rem 0 0 1.1rem; }
+    @media (max-width: 600px) { .kv { grid-template-columns: 1fr; gap: .1rem; } .kv dd { margin-bottom: .5rem; } }
     .sub-h { font-size: .9rem; margin: 1.25rem 0 .25rem; }
     .test-section input[type="text"], .test-section input[type="password"], .var-select {
       border: 1px solid var(--divider_color);
@@ -279,21 +290,15 @@
   <div id="msg"></div>
 
   <div class="test-section">
+    <h2>Configuration</h2>
+    <div class="hint">Read-only. The plugin is configured in <code id="cfg-file">config.yaml</code> in its folder; edit it and restart the plugin (disable and enable it in Zoraxy) to apply the changes.</div>
+    <div id="config-notes"></div>
+    <dl class="kv" id="config-kv"></dl>
+  </div>
+
+  <div class="test-section">
     <h2>Blocklists</h2>
-    <label class="field-label" for="urls-input">List URLs (one per line &mdash; plain text, one IP or CIDR per line)</label>
-    <textarea id="urls-input" spellcheck="false"></textarea>
-    <div class="hint">Leave empty to use the default Data-Shield list. Lists are combined; if one fails, its last good data is kept. The default list falls back to the official GitLab, Codeberg and Bitbucket mirrors.</div>
-    <div class="row">
-      <label for="refresh-input">Refresh every</label>
-      <input class="num-input" type="number" id="refresh-input" min="15" max="10080" step="5" />
-      <span>minutes</span>
-      <label for="min-input" style="margin-left:1rem">Min. entries per list</label>
-      <input class="num-input" type="number" id="min-input" min="1" step="1" />
-    </div>
-    <div class="row">
-      <button data-act="save-settings">Save</button>
-      <button class="btn-secondary" data-act="reset-urls">Reset to default list</button>
-    </div>
+    <div class="hint">Lists are combined; if one fails, its last good data is kept. The default list falls back to the official GitLab, Codeberg and Bitbucket mirrors. Set <code>blocklist_urls</code> in config.yaml to change them.</div>
     <div class="table-wrap">
     <table class="mid">
       <thead><tr><th>List</th><th>Entries</th><th>Updated</th><th>Status</th></tr></thead>
@@ -303,22 +308,9 @@
   </div>
 
   <div class="test-section">
-    <h2>Trusted proxies</h2>
-    <label class="field-label" for="proxies-input">IPs / CIDRs of reverse proxies in front of Zoraxy (one per line)</label>
-    <textarea id="proxies-input" spellcheck="false" placeholder="e.g. your CDN or load balancer ranges"></textarea>
-    <div class="hint">Only requests coming from these addresses may tell the plugin the real client IP (CF-Connecting-IP, X-Forwarded-For, X-Real-IP). Leave empty if clients connect to Zoraxy directly.</div>
-    <div class="row"><button data-act="save-settings">Save</button></div>
-  </div>
-
-  <div class="test-section">
     <h2>Block page</h2>
-    <label class="field-label" for="block-page-input">Custom 403 page (.html file, relative to the plugin folder or absolute)</label>
-    <div class="add-row">
-      <input type="text" id="block-page-input" spellcheck="false" placeholder="block.html" />
-      <button data-act="save-settings">Save</button>
-    </div>
+    <dl class="kv" id="block-page-kv"></dl>
     <div id="block-page-status" class="hint"></div>
-    <div class="hint">Leave empty to use <code>block.html</code> next to the plugin if it exists, otherwise the built-in page. Edits to the file are picked up within a few seconds. The environment variable <code>DATASHIELD_BLOCK_PAGE</code>, when set on Zoraxy, takes priority over this field.</div>
     <div class="row">
       <button type="button" class="btn-secondary" data-act="bp-preview">Preview current page</button>
       <button type="button" class="btn-secondary" data-act="bp-template">Show default template</button>
@@ -335,32 +327,8 @@
 
   <div class="test-section">
     <h2>Alerts</h2>
-    <div class="hint">A list counts as out of date when it has not updated successfully for 24 hours (or three refresh intervals, if longer), or when it never loaded. Each channel is independent.</div>
-    <label class="check-row"><input type="checkbox" id="alert-banner-on" data-alert="1" /> Warning banner in this page and a line in the Zoraxy log</label>
-    <label class="check-row"><input type="checkbox" id="alert-ntfy-on" data-alert="1" /> Send a notification to ntfy</label>
-    <label class="field-label" for="ntfy-url">ntfy topic URL</label>
-    <input type="text" id="ntfy-url" spellcheck="false" placeholder="https://ntfy.example.com/my-topic" data-alert="1" />
-    <label class="field-label" for="ntfy-token">ntfy access token (optional, sent as Bearer token)</label>
-    <input type="password" id="ntfy-token" autocomplete="off" placeholder="" data-alert="1" />
-    <div id="ntfy-token-state" class="hint"></div>
-
-    <h3 class="sub-h">Message texts (optional)</h3>
-    <div class="hint">Leave a field empty to use the default (the grey example shows how the variables are written; the default message leaves out the error part when there is none). Use the "Insert variable" menu at the top right of each field to add a variable where the cursor is.</div>
-    <div id="alert-vars-help" class="hint"></div>
-    <div class="hint">Plain text; accents and emoji are fine.</div>
-    <div class="label-row"><label class="field-label" for="alert-title">Title when a list is out of date</label><select class="var-select" data-target="alert-title" data-scope="alert" title="Insert a variable at the cursor"></select></div>
-    <input type="text" id="alert-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list out of date" data-alert="1" />
-    <div class="label-row"><label class="field-label" for="alert-text">Message when a list is out of date</label><select class="var-select" data-target="alert-text" data-scope="alert" title="Insert a variable at the cursor"></select></div>
-    <textarea id="alert-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: no successful update for {{AGE}} (last error: {{ERROR}})" data-alert="1"></textarea>
-    <div class="label-row"><label class="field-label" for="recover-title">Title when a list recovers</label><select class="var-select" data-target="recover-title" data-scope="recover" title="Insert a variable at the cursor"></select></div>
-    <input type="text" id="recover-title" maxlength="100" spellcheck="false" placeholder="Data-Shield list recovered" data-alert="1" />
-    <div class="label-row"><label class="field-label" for="recover-text">Message when a list recovers</label><select class="var-select" data-target="recover-text" data-scope="recover" title="Insert a variable at the cursor"></select></div>
-    <textarea id="recover-text" maxlength="500" spellcheck="false" style="min-height:4rem" placeholder="{{LIST}}: updating again" data-alert="1"></textarea>
-    <div class="row">
-      <button data-act="save-settings">Save</button>
-      <button type="button" class="btn-secondary" data-act="ntfy-test">Send test messages (uses saved settings)</button>
-      <button type="button" class="btn-secondary" data-act="ntfy-clear-token">Remove saved token</button>
-    </div>
+    <div class="hint">A list counts as out of date when it has not updated successfully for 24 hours (or three refresh intervals, if longer), or when it never loaded. The warning is shown as a banner in this page and as a line in the Zoraxy log.</div>
+    <dl class="kv" id="alerts-kv"></dl>
   </div>
 
   <div class="test-section">
@@ -375,20 +343,13 @@
   <div class="two-col">
     <div class="test-section">
       <h2>Allowlist (never blocked)</h2>
-      <div class="hint">Host names (for example your DDNS) are resolved every 5 minutes, so a changing home IP stays allowed.</div>
-      <div class="add-row">
-        <input type="text" id="allow-input" placeholder="IP, CIDR or DDNS host name" />
-        <button data-act="allow-add">Add</button>
-      </div>
+      <div class="hint">Host names (for example your DDNS) are resolved every 5 minutes, so a changing home IP stays allowed. Set <code>allowlist</code> in config.yaml.</div>
       <ul class="ip-list" id="allow-list"><li><span class="empty-note">No allowlisted IPs.</span></li></ul>
     </div>
 
     <div class="test-section">
       <h2>Manual blocklist</h2>
-      <div class="add-row">
-        <input type="text" id="ip-input" placeholder="1.2.3.4 or 203.0.113.0/24" />
-        <button data-act="manual-add">Add</button>
-      </div>
+      <div class="hint">Always blocked. Set <code>manual_blocklist</code> in config.yaml.</div>
       <ul class="ip-list" id="ip-list"><li><span class="empty-note">No manual IPs added.</span></li></ul>
     </div>
   </div>
@@ -437,75 +398,63 @@
       });
     }
 
-    function renderList(id, items, empty, act, extra) {
+    function renderList(id, items, empty, extra) {
       const list = $(id);
       if (!items || items.length === 0) {
         list.innerHTML = '<li><span class="empty-note">' + esc(empty) + '</span></li>';
         return;
       }
       list.innerHTML = items.map(ip =>
-        '<li><span>' + esc(ip) + (extra && extra[ip] ? '<span class="host-ips">' + esc(extra[ip]) + '</span>' : '') + '</span><button class="btn-remove" data-act="' + act + '" data-ip="' + esc(ip) + '">Remove</button></li>'
+        '<li><span>' + esc(ip) + (extra && extra[ip] ? '<span class="host-ips">' + esc(extra[ip]) + '</span>' : '') + '</span></li>'
       ).join('');
-    }
-
-    function setIfIdle(id, value) {
-      const el = $(id);
-      if (document.activeElement !== el && !el.dataset.dirty) el.value = value;
     }
 
     function when(iso) {
       return iso && !iso.startsWith('0001-') ? new Date(iso).toLocaleString() : 'Never';
     }
 
-    let lastStatus = null;
-    let varMenusKey = '';
-
-    // Variable menus and help text come from the server (alert_vars), so new variables appear
-    // here without touching this file.
-    function buildVarMenus(vars) {
-      const key = JSON.stringify(vars);
-      if (key === varMenusKey) return;
-      varMenusKey = key;
-      $('alert-vars-help').innerHTML = 'Variables: ' + vars.map(v =>
-        '<code>{{' + esc(v.name) + '}}</code> ' + esc(v.desc)).join('; ') + '.';
-      document.querySelectorAll('.var-select').forEach(sel => {
-        const scope = sel.dataset.scope;
-        sel.innerHTML = '<option value="">Insert variable…</option>' + vars
-          .filter(v => v[scope])
-          .map(v => '<option value="' + esc(v.name) + '">{{' + esc(v.name) + '}} — ' + esc(v.desc) + '</option>').join('');
-      });
+    // Rows of a read-only "key: value" block; value is already HTML.
+    function kv(rows) {
+      return rows.map(r => '<dt>' + esc(r[0]) + '</dt><dd>' + r[1] + '</dd>').join('');
     }
-
-    function insertVariable(sel) {
-      if (!sel.value) return;
-      const el = $(sel.dataset.target);
-      const tag = '{{' + sel.value + '}}';
-      const start = el.selectionStart == null ? el.value.length : el.selectionStart;
-      const end = el.selectionEnd == null ? start : el.selectionEnd;
-      let val = el.value.slice(0, start) + tag + el.value.slice(end);
-      if (el.maxLength > 0) val = val.slice(0, el.maxLength);
-      el.value = val;
-      el.dataset.dirty = '1';
-      el.focus();
-      const pos = Math.min(start + tag.length, val.length);
-      el.setSelectionRange(pos, pos);
-      sel.selectedIndex = 0;
-    }
+    const off = t => '<span class="off">' + esc(t) + '</span>';
+    const code = t => '<code>' + esc(t) + '</code>';
+    const onoff = v => v ? 'on' : off('off');
+    const list = items => items && items.length
+      ? '<ul>' + items.map(i => '<li class="mono">' + esc(i) + '</li>').join('') + '</ul>'
+      : off('none');
 
     function render(d) {
-      lastStatus = d;
       $('status-val').innerHTML = d.loaded
         ? '<span class="badge badge-ok">Active</span>'
         : '<span class="badge badge-err">Not loaded</span>';
       $('ip-count').textContent = fmt(d.ip_count);
       $('blocked-count').textContent = fmt(d.blocked_count);
       $('last-updated').textContent = when(d.last_updated);
+      $('cfg-file').textContent = d.config_file || 'config.yaml';
 
-      setIfIdle('urls-input', (d.sources || []).map(s => s.url).join('\n'));
-      setIfIdle('refresh-input', d.refresh_minutes);
-      setIfIdle('min-input', d.min_valid_entries);
-      setIfIdle('proxies-input', (d.trusted_proxies || []).join('\n'));
-      setIfIdle('block-page-input', d.block_page_file || '');
+      // Problems with the configuration file
+      let notes = '';
+      if (d.config_error) {
+        notes += '<div class="cfg-note err"><strong>' + esc(d.config_file) + ' cannot be used</strong> — the default configuration is active until it is fixed.<br>' + esc(d.config_error) + '</div>';
+      }
+      if (d.config_warnings && d.config_warnings.length) {
+        notes += '<div class="cfg-note err"><strong>Some entries of ' + esc(d.config_file) + ' were ignored:</strong><ul>' + d.config_warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul></div>';
+      }
+      if (d.config_migrated) {
+        notes += '<div class="cfg-note">' + esc(d.config_file) + ' was created from your previous settings. From now on the plugin is configured there.</div>';
+      }
+      if (d.legacy_json) {
+        notes += '<div class="cfg-note">An old <code>config.json</code> is still in the plugin folder. It is no longer used and can be deleted.</div>';
+      }
+      $('config-notes').innerHTML = notes;
+
+      $('config-kv').innerHTML = kv([
+        ['refresh_minutes', esc(d.refresh_minutes) + ' minutes'],
+        ['min_valid_entries', esc(fmt(d.min_valid_entries)) + ' entries per list'],
+        ['trusted_proxies', list(d.trusted_proxies)]
+      ]);
+
       renderBlockPage(d);
 
       const rows = (d.sources || []).map(s => {
@@ -522,7 +471,8 @@
           ? (h.ips.length ? h.ips.join(', ') + ' — lookup failing: ' : 'lookup failing: ') + h.error
           : (h.ips.length ? '→ ' + h.ips.join(', ') : 'resolving…');
       });
-      renderList('allow-list', d.allowlist, 'No allowlisted IPs.', 'allow-remove', hostInfo);
+      renderList('allow-list', d.allowlist, 'No allowlisted IPs.', hostInfo);
+      renderList('ip-list', d.manual_ips, 'No manual IPs added.');
 
       const banner = $('alert-banner');
       if (d.alert_banner && d.alerts && d.alerts.length) {
@@ -531,18 +481,10 @@
       } else {
         banner.style.display = 'none';
       }
-      [['alert-banner-on', d.alert_banner], ['alert-ntfy-on', d.alert_ntfy]].forEach(([id, v]) => {
-        const el = $(id);
-        if (document.activeElement !== el && !el.dataset.dirty) el.checked = !!v;
-      });
-      buildVarMenus(d.alert_vars || []);
-      setIfIdle('ntfy-url', d.ntfy_url || '');
-      setIfIdle('alert-title', d.alert_title || '');
-      setIfIdle('alert-text', d.alert_text || '');
-      setIfIdle('recover-title', d.recover_title || '');
-      setIfIdle('recover-text', d.recover_text || '');
-      $('ntfy-token-state').textContent = d.ntfy_token_set ? 'A token is saved. Leave the field empty to keep it.' : 'No token saved.';
-      renderList('ip-list', d.manual_ips, 'No manual IPs added.', 'manual-remove');
+
+      $('alerts-kv').innerHTML = kv([
+        ['alert_banner', onoff(d.alert_banner)]
+      ]);
 
       const recent = (d.recent_blocks || []).map(b =>
         '<tr><td class="nw">' + esc(new Date(b.time).toLocaleString()) + '</td><td class="mono nw">' + esc(b.ip) + '</td><td>' + esc(b.host) + '</td><td class="mono">' + esc(b.path) + '</td><td>' + esc(b.reason) + '</td></tr>');
@@ -557,18 +499,25 @@
 
     function renderBlockPage(d) {
       const bp = d.block_page || {};
+      const redirect = !!d.block_page_url;
+      $('block-page-kv').innerHTML = kv([
+        ['block_page_url', redirect ? '<span class="mono">' + esc(d.block_page_url) + '</span> <span class="off">(visitors are redirected with ?ip=&amp;host=&amp;reason=&amp;time=)</span>' : off('not set (no redirect)')],
+        ['block_page_file', d.block_page_file ? '<span class="mono">' + esc(d.block_page_file) + '</span>' : off('not set')]
+      ]);
       let text;
-      if (bp.source === 'file') {
+      if (redirect) {
+        text = 'Blocked visitors are redirected (302) to block_page_url. The page below is only used when the request is for that same host.';
+      } else if (bp.source === 'file') {
         text = 'Serving custom page: ' + bp.path + ' (' + bp.origin + ')';
       } else if (bp.error) {
         text = 'Cannot use ' + bp.path + ' (' + bp.origin + '): ' + bp.error + ' — serving the built-in page.';
       } else {
-        text = 'Serving the built-in page.';
+        text = 'Serving the built-in page. Without block_page_url or block_page_file, a block.html next to the plugin is used if it exists.';
       }
-      if (d.block_page_env) text += ' [DATASHIELD_BLOCK_PAGE is set on Zoraxy and overrides the field above]';
+      if (d.block_page_env) text += ' [DATASHIELD_BLOCK_PAGE is set on Zoraxy and overrides block_page_file]';
       const el = $('block-page-status');
       el.textContent = text;
-      el.className = bp.error ? 'hint err' : 'hint';
+      el.className = bp.error && !redirect ? 'hint err' : 'hint';
     }
 
     function load() {
@@ -576,68 +525,6 @@
         .then(r => r.json())
         .then(render)
         .catch(() => { $('status-val').innerHTML = '<span class="badge badge-err">Unreachable</span>'; });
-    }
-
-    function lines(id) {
-      return $(id).value.split('\n').map(s => s.trim()).filter(Boolean);
-    }
-
-    // Settings exactly as last loaded from the server (used when only one field must change).
-    function savedSettingsBody() {
-      const d = lastStatus || {};
-      return {
-        blocklist_urls: (d.sources || []).map(x => x.url),
-        refresh_minutes: d.refresh_minutes || 0,
-        min_valid_entries: d.min_valid_entries || 0,
-        trusted_proxies: d.trusted_proxies || [],
-        block_page_file: d.block_page_file || '',
-        alert_banner: !!d.alert_banner,
-        alert_ntfy: !!d.alert_ntfy,
-        ntfy_url: d.ntfy_url || '',
-        alert_title: d.alert_title || '',
-        alert_text: d.alert_text || '',
-        recover_title: d.recover_title || '',
-        recover_text: d.recover_text || ''
-      };
-    }
-
-    function saveSettings(urls) {
-      const body = {
-        blocklist_urls: urls,
-        refresh_minutes: parseInt($('refresh-input').value, 10) || 0,
-        min_valid_entries: parseInt($('min-input').value, 10) || 0,
-        trusted_proxies: lines('proxies-input'),
-        block_page_file: $('block-page-input').value.trim(),
-        alert_banner: $('alert-banner-on').checked,
-        alert_ntfy: $('alert-ntfy-on').checked,
-        ntfy_url: $('ntfy-url').value.trim(),
-        alert_title: $('alert-title').value,
-        alert_text: $('alert-text').value,
-        recover_title: $('recover-title').value,
-        recover_text: $('recover-text').value
-      };
-      const tok = $('ntfy-token').value.trim();
-      if (tok) body.ntfy_token = tok;
-      return api('api/settings', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-        .then(() => {
-          ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input', 'alert-banner-on', 'alert-ntfy-on', 'ntfy-url', 'alert-title', 'alert-text', 'recover-title', 'recover-text'].forEach(id => delete $(id).dataset.dirty);
-          $('ntfy-token').value = '';
-          flash('Settings saved. Downloading lists…');
-          setTimeout(() => { load(); flash(''); }, 6000);
-          load();
-        })
-        .catch(e => flash('Error: ' + e.message, 6000));
-    }
-
-    function listAction(path, inputId) {
-      const input = inputId ? $(inputId) : null;
-      return function (ip) {
-        ip = (ip !== undefined ? ip : input.value).trim();
-        if (!ip) return;
-        api(path + '?ip=' + encodeURIComponent(ip))
-          .then(() => { if (input) input.value = ''; load(); })
-          .catch(e => flash('Error: ' + e.message, 5000));
-      };
     }
 
     const actions = {
@@ -652,8 +539,6 @@
           })
           .catch(() => { flash('Request failed. Check plugin logs.', 5000); btn.disabled = false; });
       },
-      'save-settings': () => saveSettings(lines('urls-input')),
-      'reset-urls': () => { $('urls-input').value = ''; saveSettings([]); },
       'check-ip': async () => {
         const out = $('check-result'), ip = $('check-input').value.trim();
         if (!ip) return;
@@ -668,15 +553,6 @@
           out.textContent = d.ip + ': ' + (d.blocked ? 'WOULD BE BLOCKED' : 'not blocked') +
             (parts.length ? ' - ' + parts.join('; ') : ' - not in any list');
         } catch (err) { out.textContent = 'Check failed: ' + err.message; }
-      },
-      'ntfy-test': () => {
-        flash('Sending test messages…');
-        api('api/ntfy-test').then(() => flash('Two test messages sent (out of date + recovered).', 6000)).catch(e => flash('ntfy test failed: ' + e.message, 8000));
-      },
-      'ntfy-clear-token': () => {
-        api('api/settings', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign(savedSettingsBody(), { ntfy_token: '' })) })
-          .then(() => { flash('Token removed.', 4000); load(); })
-          .catch(e => flash('Error: ' + e.message, 6000));
       },
       'bp-preview': () => {
         $('bp-panel').style.display = 'block'; $('bp-tpl').style.display = 'none';
@@ -693,26 +569,14 @@
       'bp-copy': () => {
         const t = $('bp-text'); t.focus(); t.select();
         try { document.execCommand('copy'); } catch (_) {}
-      },
-      'manual-add': listAction('api/add-ip', 'ip-input'),
-      'manual-remove': listAction('api/remove-ip'),
-      'allow-add': listAction('api/allow-add', 'allow-input'),
-      'allow-remove': listAction('api/allow-remove')
+      }
     };
 
-    document.addEventListener('change', e => {
-      if (e.target.classList && e.target.classList.contains('var-select')) insertVariable(e.target);
-    });
     document.addEventListener('click', e => {
       const el = e.target.closest('[data-act]');
-      if (el && actions[el.dataset.act]) actions[el.dataset.act](el.dataset.ip);
+      if (el && actions[el.dataset.act]) actions[el.dataset.act]();
     });
-    ['urls-input', 'refresh-input', 'min-input', 'proxies-input', 'block-page-input', 'ntfy-url', 'alert-title', 'alert-text', 'recover-title', 'recover-text'].forEach(id =>
-      $(id).addEventListener('input', e => { e.target.dataset.dirty = '1'; }));
-    ['alert-banner-on', 'alert-ntfy-on'].forEach(id =>
-      $(id).addEventListener('change', e => { e.target.dataset.dirty = '1'; }));
-    [['ip-input', 'manual-add'], ['allow-input', 'allow-add'], ['check-input', 'check-ip']].forEach(([id, act]) =>
-      $(id).addEventListener('keydown', e => { if (e.key === 'Enter') actions[act](); }));
+    $('check-input').addEventListener('keydown', e => { if (e.key === 'Enter') actions['check-ip'](); });
 
     load();
     setInterval(load, 30000);

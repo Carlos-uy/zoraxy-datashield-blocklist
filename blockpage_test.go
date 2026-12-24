@@ -131,25 +131,28 @@ func TestBlockPageBadFilesFallBackAndReportError(t *testing.T) {
 }
 
 func TestBlockPageOnlyHTMLFilesAreAccepted(t *testing.T) {
-	e := newTestEngine(t)
-	rec := httptest.NewRecorder()
-	e.settingsHandler(rec, httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader(`{"block_page_file":"/etc/passwd"}`)))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("non-html block page accepted: %d", rec.Code)
+	dir := t.TempDir()
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(dir, configFile), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	rec = httptest.NewRecorder()
-	e.settingsHandler(rec, httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader(`{"block_page_file":" pages/blocked.HTML "}`)))
-	if rec.Code != http.StatusOK || e.config().BlockPageFile != "pages/blocked.HTML" {
-		t.Fatalf("html page rejected or not trimmed: %d %q", rec.Code, e.config().BlockPageFile)
+	// An .html page is accepted and trimmed.
+	write("block_page_file: \" pages/blocked.HTML \"\n")
+	e := newEngine(dir)
+	e.load()
+	if got := e.config().BlockPageFile; got != "pages/blocked.HTML" {
+		t.Fatalf("html page rejected or not trimmed: %q", got)
 	}
-	// Hand-edited config.json with a bad extension is ignored on load.
-	if err := os.WriteFile(filepath.Join(e.dir, configFile), []byte(`{"block_page_file":"secrets.txt"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	e2 := newEngine(e.dir)
+	// A bad extension in config.yaml is ignored on load and reported.
+	write("block_page_file: secrets.txt\n")
+	e2 := newEngine(dir)
 	e2.load()
 	if e2.config().BlockPageFile != "" {
 		t.Fatalf("non-html block_page_file survived load: %q", e2.config().BlockPageFile)
+	}
+	if len(e2.cfgWarnings) == 0 || !strings.Contains(strings.Join(e2.cfgWarnings, "\n"), "block_page_file") {
+		t.Fatalf("bad block_page_file not reported: %v", e2.cfgWarnings)
 	}
 }
 
@@ -172,31 +175,6 @@ func TestBlockPagePreviewAndTemplateDownload(t *testing.T) {
 	e.blockPageHandler(rec, httptest.NewRequest(http.MethodPost, "/api/block-page", nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("POST should be rejected: %d", rec.Code)
-	}
-}
-
-func TestSettingsChangeAppliesToBlockPageImmediately(t *testing.T) {
-	t.Setenv(blockPageEnv, "")
-	e := newTestEngine(t)
-	writePage(t, filepath.Join(e.dir, "a.html"), "page A")
-	post := func(body string) {
-		rec := httptest.NewRecorder()
-		e.settingsHandler(rec, httptest.NewRequest(http.MethodPost, "/api/settings", strings.NewReader(body)))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("settings: %d %s", rec.Code, rec.Body.String())
-		}
-	}
-	post(`{"block_page_file":"a.html"}`)
-	rec := httptest.NewRecorder()
-	e.blockHandler(rec, httptest.NewRequest(http.MethodGet, "/block/", nil)) // no forced re-check here
-	if rec.Body.String() != "page A" {
-		t.Fatalf("saved setting not applied immediately: %q", rec.Body.String())
-	}
-	post(`{"block_page_file":""}`)
-	rec = httptest.NewRecorder()
-	e.blockHandler(rec, httptest.NewRequest(http.MethodGet, "/block/", nil))
-	if !isBuiltinPage(rec.Body.String()) {
-		t.Fatalf("cleared setting not applied immediately: %q", rec.Body.String())
 	}
 }
 

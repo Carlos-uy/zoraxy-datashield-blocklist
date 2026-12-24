@@ -187,14 +187,27 @@ func (b *blockPage) status() blockPageInfo {
 
 // blockHandler is called by Zoraxy when sniffHandler returns SniffResultAccept.
 func (e *engine) blockHandler(w http.ResponseWriter, r *http.Request) {
+	info, _ := e.pend.take(r.Header.Get("X-Zoraxy-RequestID"))
+	ip := info.IP
+	if ip == "" {
+		ip = "-"
+		if a, ok := forwardedIP(r.Header, e.trusted.Load()); ok {
+			ip = a.String()
+		}
+	}
+	now := time.Now()
+	if u := e.config().BlockPageURL; u != "" && !sameHost(u, r.Host) {
+		if target, ok := redirectTarget(u, info.IP, r.Host, info.Reason, now); ok {
+			w.Header().Set("Location", target)
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusForbidden)
-	ip := "-"
-	if a, ok := forwardedIP(r.Header, e.trusted.Load()); ok {
-		ip = a.String()
-	}
-	w.Write(renderBlockPage(e.page.get(), ip, r.Host, time.Now()))
+	w.Write(renderBlockPage(e.page.get(), ip, r.Host, now))
 }
 
 // renderBlockPage fills the placeholders {{IP}}, {{HOST}} and {{TIME}} (UTC) of a block page.

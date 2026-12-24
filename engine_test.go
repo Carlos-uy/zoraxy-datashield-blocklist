@@ -242,6 +242,7 @@ func TestRefreshCachesAndRestoresAfterRestart(t *testing.T) {
 	}
 
 	// Simulate a restart with the network down: the on-disk cache must protect immediately.
+	persistConfig(t, e)
 	srv.Close()
 	e2 := newEngine(e.dir)
 	e2.load()

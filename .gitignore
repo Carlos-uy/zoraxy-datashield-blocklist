@@ -28,6 +28,8 @@ go.work.sum
 
 # Plugin runtime data (created next to the binary)
 config.json
+config.yaml
+config.yaml.tmp
 config.json.tmp
 stats.json
 stats.json.tmp

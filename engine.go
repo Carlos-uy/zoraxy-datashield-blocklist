@@ -77,6 +77,13 @@ type engine struct {
 	reschedule chan struct{}
 
 	page *blockPage
+	pend *pending
+
+	// What loadConfig found (read once at start; the file is only read at start).
+	cfgErr      string
+	cfgWarnings []string
+	cfgMigrated bool
+	cfgLegacy   bool
 
 	started    time.Time
 	alertMu    sync.Mutex
@@ -108,6 +115,7 @@ func newEngine(dir string) *engine {
 		lookup:     defaultLookup,
 	}
 	e.page = newBlockPage(e)
+	e.pend = newPending()
 	empty := []*source{}
 	e.sources.Store(&empty)
 	e.manual.Store(newIPSet(0))
@@ -123,12 +131,21 @@ func (e *engine) path(parts ...string) string {
 // load reads config, cached lists and stats from disk. Nothing here needs the network, so the
 // plugin protects from the first request even if the first download fails.
 func (e *engine) load() {
-	c, err := loadConfigFile(e.path(configFile))
-	if err != nil {
-		log.Printf("[datashield] Ignoring invalid %s (%v), using defaults", configFile, err)
-		c = config{}
-		c.normalize()
+	res := loadConfig(e.dir)
+	c := res.cfg
+	if res.err != nil {
+		log.Printf("[datashield] %v: using the default configuration until it is fixed", res.err)
+		e.cfgErr = res.err.Error()
 	}
+	for _, w := range res.warnings {
+		log.Printf("[datashield] %s: %s", configFile, w)
+	}
+	if res.migrated {
+		log.Printf("[datashield] Created %s from the old %s (which is no longer used and can be deleted)", configFile, legacyConfigFile)
+	} else if res.created {
+		log.Printf("[datashield] Created %s with the default configuration", configFile)
+	}
+	e.cfgWarnings, e.cfgMigrated, e.cfgLegacy = res.warnings, res.migrated, res.legacy
 	e.cfgMu.Lock()
 	e.cfg = c
 	e.apply(c)
@@ -183,22 +200,6 @@ func (e *engine) apply(c config) (newSources bool) {
 	}
 	e.sources.Store(&next)
 	return newSources
-}
-
-// update applies a mutation to the config, persists it atomically and rebuilds derived state.
-func (e *engine) update(mut func(*config) error) (newSources bool, err error) {
-	e.cfgMu.Lock()
-	defer e.cfgMu.Unlock()
-	c := e.cfg.clone()
-	if err := mut(&c); err != nil {
-		return false, err
-	}
-	c.normalize()
-	if err := saveConfigFile(e.path(configFile), c); err != nil {
-		return false, fmt.Errorf("save %s: %w", configFile, err)
-	}
-	e.cfg = c
-	return e.apply(c), nil
 }
 
 func (e *engine) config() config {

@@ -1,12 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -19,7 +24,8 @@ const (
 	maxSources            = 20
 	maxListEntries        = 10000 // per user-managed list (manual blocklist, allowlist, trusted proxies)
 
-	configFile = "config.json"
+	configFile       = "config.yaml"
+	legacyConfigFile = "config.json" // read once to migrate, never written or deleted
 )
 
 // defaultMirrors are official upstream mirrors of the default list (see the Data-Shield README).
@@ -30,24 +36,19 @@ var defaultMirrors = []string{
 	"https://bitbucket.org/duggytuxy/data-shield-ipv4-blocklist/raw/HEAD/prod_data-shield_ipv4_blocklist.txt",
 }
 
-// config is persisted as config.json next to the plugin binary.
+// config is read from config.yaml next to the plugin binary (the web page only shows it). The json
+// tags exist only to migrate an old config.json.
 type config struct {
-	BlocklistURLs   []string `json:"blocklist_urls"`
-	BlocklistURL    string   `json:"blocklist_url,omitempty"` // legacy single-URL field (read-only, migrated)
-	RefreshMinutes  int      `json:"refresh_minutes"`
-	MinValidEntries int      `json:"min_valid_entries"`
-	TrustedProxies  []string `json:"trusted_proxies"`
-	Allowlist       []string `json:"allowlist"`
-	ManualBlocklist []string `json:"manual_blocklist"`
-	BlockPageFile   string   `json:"block_page_file"`         // custom 403 page (.html), relative to the plugin folder or absolute
-	AlertBanner     *bool    `json:"alert_banner,omitempty"`  // stale-list banner + log line (default on)
-	AlertNtfy       bool     `json:"alert_ntfy"`              // stale-list notifications to ntfy
-	NtfyURL         string   `json:"ntfy_url"`                // full topic URL, e.g. https://ntfy.example.com/topic
-	NtfyToken       string   `json:"ntfy_token,omitempty"`    // optional access token (never shown in the UI)
-	AlertTitle      string   `json:"alert_title,omitempty"`   // custom ntfy title for "list out of date" (empty = default)
-	AlertText       string   `json:"alert_text,omitempty"`    // custom ntfy text, may use {{LIST}} {{AGE}} {{ERROR}}
-	RecoverTitle    string   `json:"recover_title,omitempty"` // custom title for "list recovered"
-	RecoverText     string   `json:"recover_text,omitempty"`  // custom text for "list recovered", may use {{LIST}}
+	BlocklistURLs   []string `json:"blocklist_urls" yaml:"blocklist_urls"`
+	BlocklistURL    string   `json:"blocklist_url,omitempty" yaml:"-"` // legacy single-URL field (config.json only)
+	RefreshMinutes  int      `json:"refresh_minutes" yaml:"refresh_minutes"`
+	MinValidEntries int      `json:"min_valid_entries" yaml:"min_valid_entries"`
+	TrustedProxies  []string `json:"trusted_proxies" yaml:"trusted_proxies"`
+	Allowlist       []string `json:"allowlist" yaml:"allowlist"`
+	ManualBlocklist []string `json:"manual_blocklist" yaml:"manual_blocklist"`
+	BlockPageFile   string   `json:"block_page_file" yaml:"block_page_file"` // custom 403 page (.html), relative to the plugin folder or absolute
+	BlockPageURL    string   `json:"block_page_url" yaml:"block_page_url"`   // redirect blocked visitors here (302) instead of serving a page
+	AlertBanner     *bool    `json:"alert_banner,omitempty" yaml:"alert_banner"`
 }
 
 // bannerOn reports whether the banner/log alert channel is enabled (it is by default).
@@ -102,21 +103,13 @@ func (c *config) normalize() {
 	c.TrustedProxies = cleanEntries(c.TrustedProxies)
 	c.Allowlist = cleanAllow(c.Allowlist)
 	c.ManualBlocklist = cleanEntries(c.ManualBlocklist)
-	c.NtfyURL = strings.TrimSpace(c.NtfyURL)
-	c.NtfyToken = strings.TrimSpace(c.NtfyToken)
-	c.AlertTitle = clipRunes(strings.TrimSpace(c.AlertTitle), maxAlertTitleRunes)
-	c.RecoverTitle = clipRunes(strings.TrimSpace(c.RecoverTitle), maxAlertTitleRunes)
-	c.AlertText = clipRunes(strings.TrimSpace(c.AlertText), maxAlertTextRunes)
-	c.RecoverText = clipRunes(strings.TrimSpace(c.RecoverText), maxAlertTextRunes)
-	if c.NtfyURL != "" && validateURL(c.NtfyURL) != nil {
-		c.NtfyURL = ""
-	}
-	if c.NtfyURL == "" {
-		c.AlertNtfy = false
-	}
 	c.BlockPageFile = strings.TrimSpace(c.BlockPageFile)
 	if c.BlockPageFile != "" && validBlockPageName(c.BlockPageFile) != nil {
 		c.BlockPageFile = ""
+	}
+	c.BlockPageURL = strings.TrimSpace(c.BlockPageURL)
+	if c.BlockPageURL != "" && validBlockPageURL(c.BlockPageURL) != nil {
+		c.BlockPageURL = ""
 	}
 }
 
@@ -156,29 +149,148 @@ func redactURL(raw string) string {
 	return u.Scheme + "://" + u.Host + u.Path
 }
 
-func loadConfigFile(path string) (config, error) {
-	var c config
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			c.normalize()
-			return c, nil
-		}
-		return c, err
-	}
-	if err := json.Unmarshal(data, &c); err != nil {
-		return config{}, fmt.Errorf("parse %s: %w", path, err)
-	}
-	c.normalize()
-	return c, nil
+// loadResult is what loadConfig found.
+type loadResult struct {
+	cfg      config
+	err      error    // config.yaml exists but cannot be used: defaults are active
+	warnings []string // entries that were dropped or adjusted
+	migrated bool     // config.yaml was just created from an old config.json
+	created  bool     // no configuration existed: a commented config.yaml was written
+	legacy   bool     // an old config.json is still next to the plugin (ignored)
 }
 
-func saveConfigFile(path string, c config) error {
-	data, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return err
+// loadConfig reads dir/config.yaml. Without one it migrates a legacy config.json (which is left
+// untouched) or writes a commented default file, so every option is visible.
+func loadConfig(dir string) loadResult {
+	var res loadResult
+	yamlPath, jsonPath := filepath.Join(dir, configFile), filepath.Join(dir, legacyConfigFile)
+	_, jerr := os.Stat(jsonPath)
+	res.legacy = jerr == nil
+
+	var raw config
+	data, err := os.ReadFile(yamlPath)
+	switch {
+	case err == nil:
+		dec := yaml.NewDecoder(bytes.NewReader(data))
+		dec.KnownFields(true) // a typo in a key must not silently disable a setting
+		if err := dec.Decode(&raw); err != nil && err.Error() != "EOF" {
+			res.err = fmt.Errorf("parse %s: %w", configFile, err)
+			raw = config{}
+		}
+	case os.IsNotExist(err):
+		if res.legacy {
+			if jd, rerr := os.ReadFile(jsonPath); rerr == nil && json.Unmarshal(jd, &raw) == nil {
+				res.migrated = true
+			} else {
+				raw = config{}
+			}
+		}
+		if !res.migrated {
+			res.created = true
+		}
+	default:
+		res.err = fmt.Errorf("read %s: %w", configFile, err)
 	}
-	return writeFileAtomic(path, data, 0o600) // may hold the ntfy token
+
+	res.warnings = raw.problems()
+	raw.normalize()
+	res.cfg = raw
+	if (res.migrated || res.created) && res.err == nil {
+		if werr := writeFileAtomic(yamlPath, renderConfig(raw), 0o600); werr != nil {
+			res.err = fmt.Errorf("write %s: %w", configFile, werr)
+		}
+	}
+	return res
+}
+
+// problems lists the entries normalize() is going to drop or adjust, so they can be shown.
+func (c config) problems() []string {
+	var p []string
+	bad := func(field string, entries []string, parse func(string) bool) {
+		for _, e := range entries {
+			if strings.TrimSpace(e) != "" && !parse(strings.TrimSpace(e)) {
+				p = append(p, fmt.Sprintf("%s: ignored invalid entry %q", field, clip(e, 60)))
+			}
+		}
+	}
+	isEntry := func(s string) bool { _, err := parseEntry(s); return err == nil }
+	bad("blocklist_urls", c.BlocklistURLs, func(s string) bool { return validateURL(s) == nil })
+	bad("trusted_proxies", c.TrustedProxies, isEntry)
+	bad("manual_blocklist", c.ManualBlocklist, isEntry)
+	bad("allowlist", c.Allowlist, func(s string) bool { _, ok := normalizeHostname(s); return isEntry(s) || ok })
+	if c.RefreshMinutes != 0 && (c.RefreshMinutes < minRefreshMinutes || c.RefreshMinutes > maxRefreshMinutes) {
+		p = append(p, fmt.Sprintf("refresh_minutes: %d is outside %d-%d and was adjusted", c.RefreshMinutes, minRefreshMinutes, maxRefreshMinutes))
+	}
+	if u := strings.TrimSpace(c.BlockPageURL); u != "" {
+		if err := validBlockPageURL(u); err != nil {
+			p = append(p, "block_page_url: "+err.Error()+" (ignored)")
+		}
+	}
+	if f := strings.TrimSpace(c.BlockPageFile); f != "" {
+		if err := validBlockPageName(f); err != nil {
+			p = append(p, "block_page_file: "+err.Error()+" (ignored)")
+		}
+	}
+	return p
+}
+
+// yamlStr renders s as a double-quoted YAML scalar.
+func yamlStr(s string) string {
+	n := yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: s, Style: yaml.DoubleQuotedStyle}
+	b, err := yaml.Marshal(&n)
+	if err != nil {
+		return strconv.Quote(s)
+	}
+	return strings.TrimRight(string(b), "\n")
+}
+
+func yamlList(key string, items []string) string {
+	if len(items) == 0 {
+		return key + ": []\n"
+	}
+	var b strings.Builder
+	b.WriteString(key + ":\n")
+	for _, it := range items {
+		b.WriteString("  - " + yamlStr(it) + "\n")
+	}
+	return b.String()
+}
+
+// renderConfig writes c as a commented config.yaml.
+func renderConfig(c config) []byte {
+	var b strings.Builder
+	w := func(s string) { b.WriteString(s) }
+	w("# Data-Shield Blocklist for Zoraxy - configuration.\n")
+	w("# Edit this file and restart the plugin (disable and enable it in Zoraxy) to apply the changes.\n")
+	w("# The plugin's web page only shows what is configured here; it does not change this file.\n\n")
+
+	w("# Block lists: plain text, one IP or CIDR per line. The default list falls back to the official\n")
+	w("# GitLab, Codeberg and Bitbucket mirrors. If empty, the default Data-Shield list is used.\n")
+	w(yamlList("blocklist_urls", c.BlocklistURLs))
+	w("\n# How often the lists are downloaded (15 to 10080 minutes).\n")
+	w("refresh_minutes: " + strconv.Itoa(c.RefreshMinutes) + "\n")
+	w("# A download with fewer valid entries than this never replaces the active data.\n")
+	w("min_valid_entries: " + strconv.Itoa(c.MinValidEntries) + "\n")
+
+	w("\n# IPs/CIDRs of reverse proxies in front of Zoraxy (CDN, load balancer). Only they may tell the\n")
+	w("# plugin the real client IP (CF-Connecting-IP, X-Forwarded-For, X-Real-IP).\n")
+	w(yamlList("trusted_proxies", c.TrustedProxies))
+	w("\n# Never blocked: an IP, a CIDR or a DDNS host name (resolved every 5 minutes).\n")
+	w(yamlList("allowlist", c.Allowlist))
+	w("\n# Always blocked: IPs or CIDRs.\n")
+	w(yamlList("manual_blocklist", c.ManualBlocklist))
+
+	w("\n# Block page. Order: block_page_url (redirect) > DATASHIELD_BLOCK_PAGE (environment) >\n")
+	w("# block_page_file > block.html next to the plugin > the built-in page.\n")
+	w("# block_page_file: a custom .html page, relative to the plugin folder or absolute.\n")
+	w("block_page_file: " + yamlStr(c.BlockPageFile) + "\n")
+	w("# block_page_url: blocked visitors are redirected (302) to this http(s) URL, with ?ip=&host=&reason=&time=\n")
+	w("# added (reason is \"list\" or \"manual\"). Example: \"https://blocked.example.com/locked.php\".\n")
+	w("block_page_url: " + yamlStr(c.BlockPageURL) + "\n")
+
+	w("\n# Alerts when a list has not updated for a long time.\n")
+	w("alert_banner: " + strconv.FormatBool(c.bannerOn()) + "\n")
+	return []byte(b.String())
 }
 
 // writeFileAtomic writes to a temporary file and renames it, so a crash never leaves a truncated file.

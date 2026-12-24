@@ -28,7 +28,7 @@ A [Zoraxy](https://zoraxy.aroz.org/) plugin that blocks incoming connections fro
 
 - Live stats that survive restarts: entries loaded, last update per list, total blocked requests, the last 100 blocks and the most blocked IPs.
 - **Check an IP**: tells you whether an address is private, allowlisted, in your manual list or in which list, and whether it would be blocked.
-- **Stale-list alerts**: a banner in the UI plus a log line, and/or a notification to a [ntfy](https://docs.ntfy.sh/publish/) topic, with the title and text of the messages fully editable.
+- **Stale-list alerts**: a banner in the UI plus a log line.
 
 **Your own block page**
 
@@ -100,42 +100,65 @@ The plugin will appear in the Plugins section of the Zoraxy admin UI.
 
 ## Usage
 
-Once installed and enabled in Zoraxy the plugin works automatically; everything below is optional and managed from the plugin UI. Settings are stored in `config.json` next to the binary.
+Once installed and enabled in Zoraxy the plugin works automatically; everything below is optional. The plugin is configured in **`config.yaml`** next to the binary; the plugin UI shows the active configuration (read-only) together with the status, the lists, recent blocks and the *Check an IP* tool. After editing `config.yaml`, restart the plugin (disable and enable it in Zoraxy) to apply the changes.
+
+The file is created with every option and a comment on the first start. If you upgrade from a version that used `config.json`, its settings are copied once into `config.yaml` (the old file is left untouched and is no longer used). If `config.yaml` has a syntax error or an unknown key, the plugin starts with the default configuration, never overwrites your file, and shows the problem in the UI and in the log; invalid individual entries (a bad URL, a too broad CIDR…) are ignored and listed the same way.
 
 ### Blocklists
 
-Enter one URL per line (plain text, one IP or CIDR per line, `#` comments allowed). Leave the box empty to use the default Data-Shield list. Each list must contain at least *Min. entries per list* valid entries (default 1,000) before it replaces the active data, so an HTML error page or an empty file can never wipe your protection. A failure of one list does not affect the others.
+Set `blocklist_urls` to a list of URLs (plain text, one IP or CIDR per line, `#` comments allowed). Leave it empty to use the default Data-Shield list. Each list must contain at least `min_valid_entries` valid entries (default 1,000) before it replaces the active data, so an HTML error page or an empty file can never wipe your protection. A failure of one list does not affect the others.
 
 CIDR prefixes broader than /8 (IPv4) or /16 (IPv6) are ignored, so a bad line such as `0.0.0.0/0` cannot block everyone.
 
 ### Behind a CDN or another reverse proxy
 
-If Zoraxy does not see the real client IP (it sees your proxy's address instead), add the proxy's addresses under **Trusted proxies**. Requests from those addresses may then carry the client IP in `CF-Connecting-IP`, `X-Forwarded-For` (the first hop that is not itself a trusted proxy is used) or `X-Real-IP`. Requests from any other address cannot spoof these headers. Leave the box empty if clients connect to Zoraxy directly.
+If Zoraxy does not see the real client IP (it sees your proxy's address instead), add the proxy's addresses to `trusted_proxies`. Requests from those addresses may then carry the client IP in `CF-Connecting-IP`, `X-Forwarded-For` (the first hop that is not itself a trusted proxy is used) or `X-Real-IP`. Requests from any other address cannot spoof these headers. Leave it empty if clients connect to Zoraxy directly.
 
 ### Allowlist and manual blocklist
 
-- **Allowlist**: addresses or CIDR ranges that are never blocked, whatever the lists say (your own IP, monitoring, partners).
-- **Manual blocklist**: addresses or CIDR ranges you want blocked in addition to the lists.
+- **`allowlist`**: addresses or CIDR ranges that are never blocked, whatever the lists say (your own IP, monitoring, partners).
+- **`manual_blocklist`**: addresses or CIDR ranges you want blocked in addition to the lists.
 
-Both take effect immediately and survive restarts.
+The allowlist also accepts host names (for example a DDNS name), resolved every 5 minutes.
 
 ### Custom block page
 
 By default blocked visitors get a small built-in 403 page. To replace it:
 
 - **Simplest**: put a file named `block.html` in the plugin folder (next to the binary). It is used automatically.
-- **From the UI**: *Block page* section → enter a path (relative to the plugin folder, or absolute) → Save. The same field is `block_page_file` in `config.json`.
-- **From the environment**: `DATASHIELD_BLOCK_PAGE=/path/to/page.html`. The variable is read from Zoraxy's environment (plugins inherit it), e.g. the `environment:` section of a Docker container, so the path must exist where Zoraxy runs. When set it takes priority over the UI/config value.
+- **From the configuration**: `block_page_file` in `config.yaml`, a path relative to the plugin folder or absolute.
+- **From the environment**: `DATASHIELD_BLOCK_PAGE=/path/to/page.html`. The variable is read from Zoraxy's environment (plugins inherit it), e.g. the `environment:` section of a Docker container, so the path must exist where Zoraxy runs. When set it takes priority over the config value.
 
 Precedence: environment variable → `block_page_file` → `block.html` → built-in page.
 
 Notes:
 
 - The file must be a single self-contained `.html`/`.htm` of at most 1 MiB: put CSS inline and embed images as `data:` URIs, because blocked visitors cannot load other files from the plugin.
-- Changes to the file are picked up within a few seconds; changing the setting applies immediately.
+- Changes to the file are picked up within a few seconds.
 - If a configured file is missing, empty, too large or unreadable, the built-in page is served (never an empty response) and the problem is shown in the UI and logged once.
 - The response status is always `403 Forbidden`. The placeholders `{{IP}}`, `{{HOST}}` and `{{TIME}}` are replaced (HTML-escaped) with the blocked visitor's data; `{{IP}}` comes from the forwarding headers sent by Zoraxy and shows `-` when there is none. The preview in the UI uses sample values.
 - The UI can preview the page in use (opened sandboxed) and download the built-in page as a starting template.
+
+#### Redirect to an external block page (`block_page_url`)
+
+Instead of serving the page itself, the plugin can send blocked visitors (HTTP 302) to a page you host elsewhere, for example a PHP page, by setting `block_page_url` in `config.yaml`:
+
+```yaml
+block_page_url: "https://blocked.example.com/datashield_locked/"
+```
+
+The plugin appends these query parameters to the URL (parameters already in your URL are kept):
+
+| Parameter | Content |
+|-----------|---------|
+| `ip` | blocked client IP |
+| `host` | host the visitor tried to reach |
+| `reason` | `list` (a downloaded list) or `manual` (your manual blocklist) |
+| `time` | moment of the block, RFC 3339 in UTC |
+
+These values travel in the URL, so the visitor can edit them: the page must treat them as untrusted text (validate and HTML-escape them) and, if it needs a reliable IP, take it from the request itself. The URL must be absolute `http`/`https`, without credentials or fragment, up to 2048 characters. If the visitor is already on that same host the plugin serves its own page instead, so a protected site can never redirect to itself in a loop. Leave `block_page_url` empty to keep serving the page from the plugin.
+
+[`examples/datashield_locked/index.php`](examples/datashield_locked/index.php) is a PHP version of the example page below that reads those parameters safely, takes the IP from the request, shows a short reference code and keeps a rotating JSON log (directory set by the `DATOS_DIR` environment variable).
 
 #### Example block page
 
@@ -145,12 +168,7 @@ Notes:
 
 ### Alerts
 
-A list is considered **out of date** when it has not been updated successfully for 24 hours (or three refresh intervals, if longer) or it never loaded. The plugin tells you only when the state changes (out of date, and again when it recovers), through two independent channels you can switch on or off in the UI:
-
-- a warning banner in the plugin page plus a line in the Zoraxy log;
-- a notification to a [ntfy](https://docs.ntfy.sh/publish/) topic (optionally with a Bearer token, which is never shown again once saved).
-
-The title and message of both notifications ("out of date" and "recovered") can be rewritten in the UI. The placeholders `{{LIST}}` (address of the list, without credentials), `{{AGE}}` (time without a successful update) and `{{ERROR}}` (last error) are available from an *Insert variable* menu next to each field. *Send test messages* sends both using the real data of your first list, with `[TEST]` in front of each title.
+A list is considered **out of date** when it has not been updated successfully for 24 hours (or three refresh intervals, if longer) or it never loaded. The plugin tells you only when the state changes (out of date, and again when it recovers) with a warning banner in the plugin page and a line in the Zoraxy log. Set `alert_banner: false` in `config.yaml` to switch both off.
 
 ### Check an IP
 
@@ -170,37 +188,42 @@ When a blocked IP connects, Zoraxy routes the request through this plugin's capt
 
 | File | Purpose |
 |------|---------|
-| `config.json` (mode 600, may hold the ntfy token) | Settings, allowlist, manual blocklist, trusted proxies |
+| `config.yaml` (mode 600) | All settings: lists, allowlist, manual blocklist, trusted proxies, block page, alerts |
 | `cache/` | Last good copy of every downloaded list |
 | `stats.json` | Blocked total, last 100 blocks and top IPs (written at most once a minute, only when something was blocked) |
 | `block.html` | Optional custom block page (you create it) |
 
-Example `config.json` (a legacy `blocklist_url` field from older versions is migrated automatically):
+Example `config.yaml` (every key is optional; the file the plugin creates documents all of them):
 
-```json
-{
-  "blocklist_urls": [
-    "https://raw.githubusercontent.com/duggytuxy/Data-Shield_IPv4_Blocklist/refs/heads/main/prod_data-shield_ipv4_blocklist.txt"
-  ],
-  "refresh_minutes": 120,
-  "min_valid_entries": 1000,
-  "trusted_proxies": [],
-  "allowlist": [],
-  "manual_blocklist": [],
-  "block_page_file": ""
-}
+```yaml
+blocklist_urls: []          # empty = default Data-Shield list
+refresh_minutes: 120
+min_valid_entries: 1000
+trusted_proxies: []
+allowlist:
+  - "203.0.113.7"
+  - "home.example.com"
+manual_blocklist: []
+block_page_file: ""
+block_page_url: ""          # e.g. "https://blocked.example.com/datashield_locked/"
+alert_banner: true
 ```
 
 ## Version history
 
+### 1.10
+
+- ntfy notifications and the editable alert texts were removed; the stale-list banner and log line remain. Old `ntfy_*`/`alert_*`/`recover_*` keys in `config.json` are ignored during migration.
+- Configuration moved to `config.yaml` (commented, created on first start; `config.json` is migrated once). The UI now shows the configuration read-only, together with any problem found in the file; the write endpoints of the API were removed.
+- `block_page_url`: redirect blocked visitors to an external page (for example PHP) with `ip`, `host`, `reason` and `time`. Example PHP page included.
+
 ### 1.9.x
 
 - Modern interface (theme-aware cards and panels, header with status) and a phone-friendly layout: the tables keep a readable width and scroll sideways instead of squeezing the text; buttons and fields wrap with proper spacing.
-- Customizable ntfy alert texts with an *Insert variable* menu next to every field.
 
 ### 1.8
 
-- DDNS host names in the allowlist and stale-list alerts (banner/log and ntfy, independent toggles).
+- DDNS host names in the allowlist and stale-list alerts (banner and log line).
 
 ### 1.7
 
@@ -217,7 +240,7 @@ Example `config.json` (a legacy `blocklist_url` field from older versions is mig
 - Several lists, CIDR and IPv6 support, ETag conditional requests, mirror fallback and a 32 MiB download cap.
 - Configurable refresh interval (default 2 h instead of 6 h) and minimum list size.
 - Allowlist, trusted proxies and real client IP resolution; the manual blocklist is now persistent.
-- State-changing API calls are POST-only; `/ui/api/set-url` was replaced by `/ui/api/settings`.
+- State-changing API calls are POST-only.
 - Static (`CGO_ENABLED=0`) release binaries; CI runs `go vet` and `go test -race`.
 
 ## Releasing a new version
