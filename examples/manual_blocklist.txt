@@ -1,0 +1,5 @@
+# Manual blocklist: always blocked.
+# One IP or CIDR per line; everything after # is a comment.
+198.51.100.7            # scanner
+203.0.113.0/24          # abusive range
+2001:db8:bad::/48       # IPv6 range

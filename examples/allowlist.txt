@@ -1,0 +1,5 @@
+# Allowlist: never blocked, whatever the lists say.
+# One IP, CIDR or host name per line; host names are resolved every 5 minutes.
+203.0.113.7             # office
+192.0.2.0/24
+home.example.com        # DDNS

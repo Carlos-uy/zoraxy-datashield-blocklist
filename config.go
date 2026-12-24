@@ -46,9 +46,12 @@ type config struct {
 	TrustedProxies  []string `json:"trusted_proxies" yaml:"trusted_proxies"`
 	Allowlist       []string `json:"allowlist" yaml:"allowlist"`
 	ManualBlocklist []string `json:"manual_blocklist" yaml:"manual_blocklist"`
-	BlockPageFile   string   `json:"block_page_file" yaml:"block_page_file"` // custom 403 page (.html), relative to the plugin folder or absolute
-	BlockPageURL    string   `json:"block_page_url" yaml:"block_page_url"`   // redirect blocked visitors here (302) instead of serving a page
-	AlertBanner     *bool    `json:"alert_banner,omitempty" yaml:"alert_banner"`
+	// Text files (one entry per line) added to allowlist / manual_blocklist, reloaded when they change.
+	AllowlistFile       string `json:"-" yaml:"allowlist_file"`
+	ManualBlocklistFile string `json:"-" yaml:"manual_blocklist_file"`
+	BlockPageFile       string `json:"block_page_file" yaml:"block_page_file"` // custom 403 page (.html), relative to the plugin folder or absolute
+	BlockPageURL        string `json:"block_page_url" yaml:"block_page_url"`   // redirect blocked visitors here (302) instead of serving a page
+	AlertBanner         *bool  `json:"alert_banner,omitempty" yaml:"alert_banner"`
 }
 
 // bannerOn reports whether the banner/log alert channel is enabled (it is by default).
@@ -103,6 +106,8 @@ func (c *config) normalize() {
 	c.TrustedProxies = cleanEntries(c.TrustedProxies)
 	c.Allowlist = cleanAllow(c.Allowlist)
 	c.ManualBlocklist = cleanEntries(c.ManualBlocklist)
+	c.AllowlistFile = cleanFilePath(c.AllowlistFile)
+	c.ManualBlocklistFile = cleanFilePath(c.ManualBlocklistFile)
 	c.BlockPageFile = strings.TrimSpace(c.BlockPageFile)
 	if c.BlockPageFile != "" && validBlockPageName(c.BlockPageFile) != nil {
 		c.BlockPageFile = ""
@@ -111,6 +116,15 @@ func (c *config) normalize() {
 	if c.BlockPageURL != "" && validBlockPageURL(c.BlockPageURL) != nil {
 		c.BlockPageURL = ""
 	}
+}
+
+// cleanFilePath trims a configured file path; a path with a NUL byte is dropped.
+func cleanFilePath(p string) string {
+	p = strings.TrimSpace(p)
+	if strings.ContainsRune(p, 0) {
+		return ""
+	}
+	return p
 }
 
 // cleanEntries keeps valid IP/CIDR entries in canonical form, without duplicates, preserving order.
@@ -277,8 +291,14 @@ func renderConfig(c config) []byte {
 	w(yamlList("trusted_proxies", c.TrustedProxies))
 	w("\n# Never blocked: an IP, a CIDR or a DDNS host name (resolved every 5 minutes).\n")
 	w(yamlList("allowlist", c.Allowlist))
+	w("# Text file with more allowlist entries, one per line (# comments allowed), added to the list above.\n")
+	w("# Relative to the plugin folder or absolute. Created if missing; reloaded within seconds when it changes.\n")
+	w("allowlist_file: " + yamlStr(c.AllowlistFile) + "\n")
 	w("\n# Always blocked: IPs or CIDRs.\n")
 	w(yamlList("manual_blocklist", c.ManualBlocklist))
+	w("# Text file with more blocked IPs/CIDRs, one per line (# comments allowed), added to the list above.\n")
+	w("# Relative to the plugin folder or absolute. Created if missing; reloaded within seconds when it changes.\n")
+	w("manual_blocklist_file: " + yamlStr(c.ManualBlocklistFile) + "\n")
 
 	w("\n# Block page. Order: block_page_url (redirect) > DATASHIELD_BLOCK_PAGE (environment) >\n")
 	w("# block_page_file > block.html next to the plugin > the built-in page.\n")

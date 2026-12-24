@@ -100,6 +100,8 @@ The plugin will appear in the Plugins section of the Zoraxy admin UI.
 
 ## Usage
 
+A complete guide in Spanish covering every option and feature is in [`docs/GUIA.md`](docs/GUIA.md).
+
 Once installed and enabled in Zoraxy the plugin works automatically; everything below is optional. The plugin is configured in **`config.yaml`** next to the binary; the plugin UI shows the active configuration (read-only) together with the status, the lists, recent blocks and the *Check an IP* tool. After editing `config.yaml`, restart the plugin (disable and enable it in Zoraxy) to apply the changes.
 
 The file is created with every option and a comment on the first start. If you upgrade from a version that used `config.json`, its settings are copied once into `config.yaml` (the old file is left untouched and is no longer used). If `config.yaml` has a syntax error or an unknown key, the plugin starts with the default configuration, never overwrites your file, and shows the problem in the UI and in the log; invalid individual entries (a bad URL, a too broad CIDR…) are ignored and listed the same way.
@@ -116,10 +118,17 @@ If Zoraxy does not see the real client IP (it sees your proxy's address instead)
 
 ### Allowlist and manual blocklist
 
-- **`allowlist`**: addresses or CIDR ranges that are never blocked, whatever the lists say (your own IP, monitoring, partners).
+- **`allowlist`**: addresses or CIDR ranges that are never blocked, whatever the lists say (your own IP, monitoring, partners). It also accepts host names (for example a DDNS name), resolved every 5 minutes.
 - **`manual_blocklist`**: addresses or CIDR ranges you want blocked in addition to the lists.
 
-The allowlist also accepts host names (for example a DDNS name), resolved every 5 minutes.
+For long lists, keep them in their own text files instead of `config.yaml`:
+
+```yaml
+manual_blocklist_file: "manual_blocklist.txt"
+allowlist_file: "allowlist.txt"
+```
+
+Each file has one entry per line (IP or CIDR; the allowlist file also accepts host names) and `#` starts a comment. Paths are relative to the plugin folder or absolute. The entries are **added** to the inline lists, so both can be used together. The files are reloaded within a few seconds when they change, with no restart, and backing a list up is just copying the file. If a configured file does not exist yet it is created with a short comment (its folder must exist). If a file later disappears or cannot be read, the last good entries stay active and the problem is shown in the UI. Examples: [`examples/manual_blocklist.txt`](examples/manual_blocklist.txt) and [`examples/allowlist.txt`](examples/allowlist.txt).
 
 ### Custom block page
 
@@ -192,6 +201,7 @@ When a blocked IP connects, Zoraxy routes the request through this plugin's capt
 | `cache/` | Last good copy of every downloaded list |
 | `stats.json` | Blocked total, last 100 blocks and top IPs (written at most once a minute, only when something was blocked) |
 | `block.html` | Optional custom block page (you create it) |
+| `manual_blocklist.txt`, `allowlist.txt` (any name/path) | Optional list files named by `manual_blocklist_file` / `allowlist_file` |
 
 Example `config.yaml` (every key is optional; the file the plugin creates documents all of them):
 
@@ -203,13 +213,20 @@ trusted_proxies: []
 allowlist:
   - "203.0.113.7"
   - "home.example.com"
+allowlist_file: ""          # e.g. "allowlist.txt"
 manual_blocklist: []
+manual_blocklist_file: ""   # e.g. "manual_blocklist.txt"
 block_page_file: ""
 block_page_url: ""          # e.g. "https://blocked.example.com/datashield_locked/"
 alert_banner: true
 ```
 
 ## Version history
+
+### 1.12
+
+- `manual_blocklist_file` and `allowlist_file`: keep long lists in plain text files (one entry per line, `#` comments), reloaded automatically when they change. The UI shows each file's entry count, ignored lines and errors.
+- Full guide in Spanish: [`docs/GUIA.md`](docs/GUIA.md).
 
 ### 1.11
 

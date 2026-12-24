@@ -79,6 +79,9 @@ type engine struct {
 	page *blockPage
 	pend *pending
 
+	manualFile *userList // manual_blocklist_file
+	allowFile  *userList // allowlist_file
+
 	// What loadConfig found (read once at start; the file is only read at start).
 	cfgErr      string
 	cfgWarnings []string
@@ -116,6 +119,8 @@ func newEngine(dir string) *engine {
 	}
 	e.page = newBlockPage(e)
 	e.pend = newPending()
+	e.manualFile = newUserList("manual_blocklist_file", false, manualFileHeader)
+	e.allowFile = newUserList("allowlist_file", true, allowFileHeader)
 	empty := []*source{}
 	e.sources.Store(&empty)
 	e.manual.Store(newIPSet(0))
@@ -146,6 +151,7 @@ func (e *engine) load() {
 		log.Printf("[datashield] Created %s with the default configuration", configFile)
 	}
 	e.cfgWarnings, e.cfgMigrated, e.cfgLegacy = res.warnings, res.migrated, res.legacy
+	e.loadUserFiles(c)
 	e.cfgMu.Lock()
 	e.cfg = c
 	e.apply(c)
@@ -175,9 +181,10 @@ func (e *engine) load() {
 // apply rebuilds derived state from cfg. Callers must hold cfgMu for writing.
 // It returns true when sources were added (so the caller should trigger a refresh).
 func (e *engine) apply(c config) (newSources bool) {
-	e.manual.Store(setFromEntries(c.ManualBlocklist))
-	e.allow.Store(setFromEntries(c.Allowlist))
-	e.syncAllowHosts(c.Allowlist)
+	allow := mergeEntries(c.Allowlist, e.allowFile.snapshot())
+	e.manual.Store(setFromEntries(mergeEntries(c.ManualBlocklist, e.manualFile.snapshot())))
+	e.allow.Store(setFromEntries(allow))
+	e.syncAllowHosts(allow)
 	e.trusted.Store(setFromEntries(c.TrustedProxies))
 
 	old := map[string]*source{}

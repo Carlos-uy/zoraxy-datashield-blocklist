@@ -149,7 +149,7 @@ func TestRenderedConfigRoundTrips(t *testing.T) {
 		BlocklistURLs:  []string{"https://a.example.com/l.txt?x=1&y=2", "https://b.example.com/l.txt"},
 		RefreshMinutes: 45, MinValidEntries: 77,
 		TrustedProxies: []string{"10.0.0.0/8"}, Allowlist: []string{"203.0.113.7", "home.example.com"},
-		ManualBlocklist: []string{"198.51.100.0/24"}, BlockPageFile: "pages/b.html", BlockPageURL: "https://blocked.example.com/p.php?x=1",
+		ManualBlocklist: []string{"198.51.100.0/24"}, ManualBlocklistFile: "lists/manual.txt", AllowlistFile: "/srv/allow.txt", BlockPageFile: "pages/b.html", BlockPageURL: "https://blocked.example.com/p.php?x=1",
 	}
 	off := false
 	c.AlertBanner = &off

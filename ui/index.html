@@ -187,6 +187,10 @@
     body.darkTheme .cfg-note.err { background: #3a1a1a; color: #fed7d7; border-color: #7b2d2d; }
     .cfg-note ul { margin: .3rem 0 0 1.1rem; }
     @media (max-width: 600px) { .kv { grid-template-columns: 1fr; gap: .1rem; } .kv dd { margin-bottom: .5rem; } }
+    .ip-list { max-height: 18rem; overflow-y: auto; }
+    .file-note { margin: .4rem 0; }
+    .file-note.err { color: #9b2c2c; }
+    body.darkTheme .file-note.err { color: #fc8181; }
     .sub-h { font-size: .9rem; margin: 1.25rem 0 .25rem; }
     .test-section input[type="text"], .test-section input[type="password"], .var-select {
       border: 1px solid var(--divider_color);
@@ -343,13 +347,15 @@
   <div class="two-col">
     <div class="test-section">
       <h2>Allowlist (never blocked)</h2>
-      <div class="hint">Host names (for example your DDNS) are resolved every 5 minutes, so a changing home IP stays allowed. Set <code>allowlist</code> in config.yaml.</div>
+      <div class="hint">Host names (for example your DDNS) are resolved every 5 minutes, so a changing home IP stays allowed. Set <code>allowlist</code> (and optionally <code>allowlist_file</code>, a text file reloaded automatically) in config.yaml.</div>
+      <div id="allow-file" class="hint"></div>
       <ul class="ip-list" id="allow-list"><li><span class="empty-note">No allowlisted IPs.</span></li></ul>
     </div>
 
     <div class="test-section">
       <h2>Manual blocklist</h2>
-      <div class="hint">Always blocked. Set <code>manual_blocklist</code> in config.yaml.</div>
+      <div class="hint">Always blocked. Set <code>manual_blocklist</code> (and optionally <code>manual_blocklist_file</code>, a text file reloaded automatically) in config.yaml.</div>
+      <div id="manual-file" class="hint"></div>
       <ul class="ip-list" id="ip-list"><li><span class="empty-note">No manual IPs added.</span></li></ul>
     </div>
   </div>
@@ -473,6 +479,8 @@
       });
       renderList('allow-list', d.allowlist, 'No allowlisted IPs.', hostInfo);
       renderList('ip-list', d.manual_ips, 'No manual IPs added.');
+      renderFile('allow-file', (d.user_files || []).find(f => f.key === 'allowlist_file'));
+      renderFile('manual-file', (d.user_files || []).find(f => f.key === 'manual_blocklist_file'));
 
       const banner = $('alert-banner');
       if (d.alert_banner && d.alerts && d.alerts.length) {
@@ -495,6 +503,18 @@
       $('top-list').innerHTML = top.length
         ? top.map(t => '<li><span>' + esc(t.ip) + '</span><span>' + fmt(t.count) + '</span></li>').join('')
         : '<li><span class="empty-note">Nothing yet.</span></li>';
+    }
+
+    // Summary of a list file: path, entries (also the ones that are only in the file), ignored lines.
+    function renderFile(id, f) {
+      const el = $(id);
+      if (!f) { el.textContent = ''; el.className = 'hint'; return; }
+      let t = f.key + ': ' + f.path + ' — ' + fmt(f.entries) + ' entries';
+      if (f.loaded && !f.loaded.startsWith('0001-')) t += ', loaded ' + new Date(f.loaded).toLocaleString();
+      if (f.ignored) t += '; ' + fmt(f.ignored) + ' lines ignored' + (f.samples && f.samples.length ? ' (' + f.samples.join(', ') + ')' : '');
+      if (f.error) t += ' — ' + f.error;
+      el.textContent = t + (f.entries ? '. Entries from the file are not listed below; use Check an IP.' : '');
+      el.className = 'hint file-note' + (f.error ? ' err' : '');
     }
 
     function renderBlockPage(d) {

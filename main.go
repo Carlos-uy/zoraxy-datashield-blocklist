@@ -32,7 +32,7 @@ var pluginSpec = plugin.IntroSpect{
 	URL:                   "https://github.com/Carlos-uy/zoraxy-datashield-blocklist",
 	Type:                  plugin.PluginType_Router,
 	VersionMajor:          1,
-	VersionMinor:          11,
+	VersionMinor:          12,
 	VersionPatch:          0,
 	DynamicCaptureSniff:   "/sniff",
 	DynamicCaptureIngress: "/block",
@@ -59,6 +59,7 @@ func main() {
 	go e.statsLoop(ctx)
 	go e.allowResolveLoop(ctx)
 	go e.alertLoop(ctx)
+	go e.userFilesLoop(ctx)
 
 	// Persist the blocked counter when Zoraxy stops the plugin with a signal.
 	sigs := make(chan os.Signal, 1)
@@ -115,31 +116,32 @@ type sourceStatus struct {
 }
 
 type statusResponse struct {
-	Loaded          bool           `json:"loaded"`
-	IPCount         int64          `json:"ip_count"`
-	LastUpdated     time.Time      `json:"last_updated"`
-	BlockedCount    int64          `json:"blocked_count"`
-	Sources         []sourceStatus `json:"sources"`
-	BlocklistURL    string         `json:"blocklist_url"` // first source, kept for compatibility
-	RefreshMinutes  int            `json:"refresh_minutes"`
-	MinValidEntries int            `json:"min_valid_entries"`
-	ManualIPs       []string       `json:"manual_ips"`
-	Allowlist       []string       `json:"allowlist"`
-	AllowHosts      []hostStatus   `json:"allow_hosts"`
-	TrustedProxies  []string       `json:"trusted_proxies"`
-	BlockPageFile   string         `json:"block_page_file"`
-	BlockPageURL    string         `json:"block_page_url"`
-	ConfigFile      string         `json:"config_file"`
-	ConfigError     string         `json:"config_error,omitempty"`
-	ConfigWarnings  []string       `json:"config_warnings"`
-	ConfigMigrated  bool           `json:"config_migrated,omitempty"`
-	LegacyJSON      bool           `json:"legacy_json,omitempty"`
-	BlockPage       blockPageInfo  `json:"block_page"`
-	BlockPageEnv    string         `json:"block_page_env,omitempty"` // value of the env override, if set
-	Alerts          []string       `json:"alerts"`                   // stale lists right now (sorted)
-	AlertBanner     bool           `json:"alert_banner"`
-	RecentBlocks    []blockEvent   `json:"recent_blocks"`
-	TopIPs          []topIP        `json:"top_ips"`
+	Loaded          bool             `json:"loaded"`
+	IPCount         int64            `json:"ip_count"`
+	LastUpdated     time.Time        `json:"last_updated"`
+	BlockedCount    int64            `json:"blocked_count"`
+	Sources         []sourceStatus   `json:"sources"`
+	BlocklistURL    string           `json:"blocklist_url"` // first source, kept for compatibility
+	RefreshMinutes  int              `json:"refresh_minutes"`
+	MinValidEntries int              `json:"min_valid_entries"`
+	ManualIPs       []string         `json:"manual_ips"`
+	Allowlist       []string         `json:"allowlist"`
+	AllowHosts      []hostStatus     `json:"allow_hosts"`
+	TrustedProxies  []string         `json:"trusted_proxies"`
+	UserFiles       []userFileStatus `json:"user_files"`
+	BlockPageFile   string           `json:"block_page_file"`
+	BlockPageURL    string           `json:"block_page_url"`
+	ConfigFile      string           `json:"config_file"`
+	ConfigError     string           `json:"config_error,omitempty"`
+	ConfigWarnings  []string         `json:"config_warnings"`
+	ConfigMigrated  bool             `json:"config_migrated,omitempty"`
+	LegacyJSON      bool             `json:"legacy_json,omitempty"`
+	BlockPage       blockPageInfo    `json:"block_page"`
+	BlockPageEnv    string           `json:"block_page_env,omitempty"` // value of the env override, if set
+	Alerts          []string         `json:"alerts"`                   // stale lists right now (sorted)
+	AlertBanner     bool             `json:"alert_banner"`
+	RecentBlocks    []blockEvent     `json:"recent_blocks"`
+	TopIPs          []topIP          `json:"top_ips"`
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -168,6 +170,7 @@ func (e *engine) statusHandler(w http.ResponseWriter, r *http.Request) {
 		ManualIPs:       cfg.ManualBlocklist,
 		Allowlist:       cfg.Allowlist,
 		AllowHosts:      e.allowHostStatus(),
+		UserFiles:       e.userFileStatuses(),
 		AlertBanner:     cfg.bannerOn(),
 		Alerts:          []string{},
 		TrustedProxies:  cfg.TrustedProxies,
