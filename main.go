@@ -32,7 +32,7 @@ var pluginSpec = plugin.IntroSpect{
 	URL:                   "https://github.com/Carlos-uy/zoraxy-datashield-blocklist",
 	Type:                  plugin.PluginType_Router,
 	VersionMajor:          1,
-	VersionMinor:          10,
+	VersionMinor:          11,
 	VersionPatch:          0,
 	DynamicCaptureSniff:   "/sniff",
 	DynamicCaptureIngress: "/block",

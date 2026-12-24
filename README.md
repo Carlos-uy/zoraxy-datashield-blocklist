@@ -211,7 +211,7 @@ alert_banner: true
 
 ## Version history
 
-### 1.10
+### 1.11
 
 - ntfy notifications and the editable alert texts were removed; the stale-list banner and log line remain. Old `ntfy_*`/`alert_*`/`recover_*` keys in `config.json` are ignored during migration.
 - Configuration moved to `config.yaml` (commented, created on first start; `config.json` is migrated once). The UI now shows the configuration read-only, together with any problem found in the file; the write endpoints of the API were removed.
