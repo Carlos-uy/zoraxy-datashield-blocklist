@@ -22,7 +22,7 @@ A [Zoraxy](https://zoraxy.aroz.org/) plugin that blocks incoming connections fro
 - **Allowlist** of IPs, CIDR ranges and **DDNS host names** (resolved every 5 minutes, so a changing home IP stays allowed). The allowlist always wins over every list.
 - **Trusted proxies**: the real client IP is read from `CF-Connecting-IP`, `X-Forwarded-For` or `X-Real-IP` only when the request comes from a proxy you list, so visitors cannot spoof it.
 - Private, loopback, link-local and CGNAT addresses are never blocked.
-- **Persistent manual blocklist** for your own IPs and ranges.
+- **Persistent manual blocklist** for your own IPs and ranges, optionally in a plain text file (`manual_blocklist_file`, same for the allowlist) that is reloaded automatically when you edit it.
 
 **Know what is happening**
 
@@ -32,7 +32,12 @@ A [Zoraxy](https://zoraxy.aroz.org/) plugin that blocks incoming connections fro
 
 **Your own block page**
 
-- Custom 403 page (`block.html`, a field in the UI, or an environment variable) with `{{IP}}`, `{{HOST}}` and `{{TIME}}` placeholders, live reload and a preview in the UI.
+- Custom 403 page (`block.html`, `block_page_file` in the configuration, or an environment variable) with `{{IP}}`, `{{HOST}}` and `{{TIME}}` placeholders, live reload and a preview in the UI.
+- Or redirect blocked visitors to a page you host (`block_page_url`, for example PHP) that receives the IP, host, reason and time.
+
+**One configuration file**
+
+- Everything is configured in a commented `config.yaml`; the plugin page shows the active configuration (read-only) together with any problem found in the file. A complete guide in Spanish is in [`docs/GUIA.md`](docs/GUIA.md).
 
 **Modern interface**
 
@@ -44,6 +49,10 @@ A [Zoraxy](https://zoraxy.aroz.org/) plugin that blocks incoming connections fro
 | Allowlist and manual blocklist | Check an IP |
 | --- | --- |
 | ![Allowlist and manual blocklist](docs/panel-lists.png) | ![Check an IP](docs/panel-check.png) |
+
+![Configuration (read-only)](docs/panel-config.png)
+
+![Blocklists](docs/panel-blocklists.png)
 
 ![Recent blocks and top blocked IPs](docs/panel-recent.png)
 
