@@ -23,6 +23,7 @@ const (
 	userListMaxEntries = 200000
 	userListRecheck    = 5 * time.Second
 	maxBadSamples      = 5
+	userListShown      = 500 // entries of a file returned by /api/status
 )
 
 type userList struct {
@@ -49,6 +50,7 @@ type userFileStatus struct {
 	Entries int       `json:"entries"`
 	Ignored int       `json:"ignored"`
 	Samples []string  `json:"samples"`
+	Items   []string  `json:"items"` // first userListShown entries, for the UI
 	Loaded  time.Time `json:"loaded"`
 	Error   string    `json:"error,omitempty"`
 }
@@ -89,9 +91,14 @@ func (l *userList) status() (userFileStatus, bool) {
 	if l.conf == "" {
 		return userFileStatus{}, false
 	}
+	shown := l.entries
+	if len(shown) > userListShown {
+		shown = shown[:userListShown]
+	}
 	return userFileStatus{
 		Key: l.key, Path: l.conf, Entries: len(l.entries), Ignored: l.ignored,
-		Samples: append([]string{}, l.samples...), Loaded: l.loaded, Error: l.err,
+		Samples: append([]string{}, l.samples...), Items: append([]string{}, shown...),
+		Loaded: l.loaded, Error: l.err,
 	}, true
 }
 

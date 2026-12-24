@@ -204,7 +204,7 @@ echo "198.51.100.9   # scanner" >> manual_blocklist.txt
 - **Si desaparece o no se puede leer:** se conservan las últimas entradas válidas (nunca se vacía la lista) y la interfaz muestra el error.
 - **Líneas inválidas:** se ignoran y la interfaz indica cuántas y las primeras con su número de línea. Los CIDR demasiado amplios (más que /8 en IPv4 o /16 en IPv6) también se ignoran.
 - **Límites:** 8 MiB y 200 000 entradas por archivo.
-- **Interfaz:** bajo cada lista aparece la ruta del archivo, el número de entradas, la fecha de carga y los avisos. Las entradas que vienen del archivo no se listan una a una; para comprobar una IP usa *Check an IP*.
+- **Interfaz:** bajo cada lista aparece la ruta del archivo, el número de entradas, la fecha de carga y los avisos. Las entradas del archivo se muestran en la misma caja que las de `config.yaml` (hasta las primeras 500; para el resto usa *Check an IP*).
 
 ## 8. Página de bloqueo
 

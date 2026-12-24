@@ -225,6 +225,7 @@ alert_banner: true
 
 ### 1.12
 
+- The UI lists the entries of the list files together with those of `config.yaml` (first 500 per file).
 - `manual_blocklist_file` and `allowlist_file`: keep long lists in plain text files (one entry per line, `#` comments), reloaded automatically when they change. The UI shows each file's entry count, ignored lines and errors.
 - Full guide in Spanish: [`docs/GUIA.md`](docs/GUIA.md).
 

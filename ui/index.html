@@ -404,6 +404,12 @@
       });
     }
 
+    // Entries of config.yaml followed by those of the list file (the first ones, see renderFile).
+    function withFile(inline, f) {
+      const seen = new Set(inline || []);
+      return (inline || []).concat(((f && f.items) || []).filter(x => !seen.has(x)));
+    }
+
     function renderList(id, items, empty, extra) {
       const list = $(id);
       if (!items || items.length === 0) {
@@ -477,10 +483,12 @@
           ? (h.ips.length ? h.ips.join(', ') + ' — lookup failing: ' : 'lookup failing: ') + h.error
           : (h.ips.length ? '→ ' + h.ips.join(', ') : 'resolving…');
       });
-      renderList('allow-list', d.allowlist, 'No allowlisted IPs.', hostInfo);
-      renderList('ip-list', d.manual_ips, 'No manual IPs added.');
-      renderFile('allow-file', (d.user_files || []).find(f => f.key === 'allowlist_file'));
-      renderFile('manual-file', (d.user_files || []).find(f => f.key === 'manual_blocklist_file'));
+      const allowFile = (d.user_files || []).find(f => f.key === 'allowlist_file');
+      const manualFile = (d.user_files || []).find(f => f.key === 'manual_blocklist_file');
+      renderList('allow-list', withFile(d.allowlist, allowFile), 'No allowlisted IPs.', hostInfo);
+      renderList('ip-list', withFile(d.manual_ips, manualFile), 'No manual IPs added.');
+      renderFile('allow-file', allowFile);
+      renderFile('manual-file', manualFile);
 
       const banner = $('alert-banner');
       if (d.alert_banner && d.alerts && d.alerts.length) {
@@ -513,7 +521,8 @@
       if (f.loaded && !f.loaded.startsWith('0001-')) t += ', loaded ' + new Date(f.loaded).toLocaleString();
       if (f.ignored) t += '; ' + fmt(f.ignored) + ' lines ignored' + (f.samples && f.samples.length ? ' (' + f.samples.join(', ') + ')' : '');
       if (f.error) t += ' — ' + f.error;
-      el.textContent = t + (f.entries ? '. Entries from the file are not listed below; use Check an IP.' : '');
+      const more = f.entries - (f.items ? f.items.length : 0);
+      el.textContent = t + (more > 0 ? '. Showing the first ' + fmt(f.items.length) + ' entries of the file below; use Check an IP for the rest.' : '.');
       el.className = 'hint file-note' + (f.error ? ' err' : '');
     }
 

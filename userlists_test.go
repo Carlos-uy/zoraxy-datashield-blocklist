@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -172,5 +173,20 @@ func TestListFileAbsolutePathAndOversizeEntries(t *testing.T) {
 	e := loadFrom(t, dir)
 	if _, ok := blockedBy(e, "198.51.100.7"); !ok {
 		t.Fatal("absolute path not used")
+	}
+}
+
+func TestStatusListsTheEntriesOfTheFiles(t *testing.T) {
+	dir := t.TempDir()
+	var b strings.Builder
+	for i := 0; i < userListShown+20; i++ {
+		fmt.Fprintf(&b, "198.51.%d.%d\n", i/256, i%256)
+	}
+	writeConfig(t, dir, "m.txt", b.String())
+	writeConfig(t, dir, configFile, "blocklist_urls: [\"http://127.0.0.1:1/x.txt\"]\nmanual_blocklist_file: m.txt\n")
+	e := loadFrom(t, dir)
+	st := e.userFileStatuses()
+	if len(st) != 1 || st[0].Entries != userListShown+20 || len(st[0].Items) != userListShown || st[0].Items[0] != "198.51.0.0" {
+		t.Fatalf("status = entries %d items %d", st[0].Entries, len(st[0].Items))
 	}
 }
